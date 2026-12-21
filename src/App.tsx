@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, useEffect, useRef, useState } from 'react';
+import { Download, Upload } from 'lucide-react';
 import {
   createSceneId,
+  deleteRecordingAudio,
   loadLibrary,
   loadSceneAudio,
   saveLibrary,
+  saveRecordingAudio,
   saveSceneAudio,
+  type SavedRecording,
   type SceneItem,
   type SongBookmark,
 } from './utils/storage';
@@ -12,6 +16,7 @@ import { ImportView } from './components/ImportView';
 import { DialogueStudio } from './components/DialogueStudio';
 import { SceneLibrary } from './components/SceneLibrary';
 import { extractYouTubeId } from './components/YouTubePlayer';
+import { exportScenesToJson, parseScenesBackup } from './utils/sceneBackup';
 import type { ScriptLine } from './types/script';
 
 const SAMPLE_SCRIPT = `JULIEN : Tu crois vraiment qu'on peut repartir de zéro ? (il s'approche lentement)
@@ -38,8 +43,13 @@ export function App() {
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [view, setView] = useState<'import' | 'dialogue'>('import');
   const [isLoaded, setIsLoaded] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState<{
+    kind: 'ok' | 'error';
+    text: string;
+  } | null>(null);
 
   const audioLoadTokenRef = useRef(0);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeScene =
     scenes.find((s) => s.id === activeSceneId) ?? scenes[0] ?? INITIAL_SCENE;
@@ -123,6 +133,9 @@ export function App() {
     if (!confirmed) return;
 
     saveSceneAudio(id, null).catch(() => {});
+    target.recordings?.forEach((rec) => {
+      deleteRecordingAudio(rec.id).catch(() => {});
+    });
     const remaining = scenes.filter((s) => s.id !== id);
     setScenes(remaining);
 
@@ -264,6 +277,63 @@ export function App() {
       bookmarks: (scene.bookmarks ?? []).filter((b) => b.id !== bookmarkId),
     }));
   };
+  const handleAddRecording = async (recording: SavedRecording, blob: Blob) => {
+    await saveRecordingAudio(recording.id, blob).catch(() => {});
+    updateActiveScene((scene) => ({
+      ...scene,
+      recordings: [recording, ...(scene.recordings ?? [])],
+    }));
+  };
+
+  const handleDeleteRecording = (recordingId: string) => {
+    deleteRecordingAudio(recordingId).catch(() => {});
+    updateActiveScene((scene) => ({
+      ...scene,
+      recordings: (scene.recordings ?? []).filter((r) => r.id !== recordingId),
+    }));
+  };
+  const handleExportActiveScene = () => {
+    exportScenesToJson([activeScene], activeScene.title || 'singora-scene');
+    setBackupFeedback({
+      kind: 'ok',
+      text: `Scène « ${activeScene.title.trim() || 'Sans titre'} » exportée en JSON.`,
+    });
+  };
+
+  const handleExportAllScenes = () => {
+    exportScenesToJson(scenes, 'singora-bibliotheque');
+    setBackupFeedback({
+      kind: 'ok',
+      text: `${scenes.length} scène${scenes.length > 1 ? 's' : ''} exportée${scenes.length > 1 ? 's' : ''} en JSON.`,
+    });
+  };
+
+  const handleImportBackup = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const imported = parseScenesBackup(text);
+      audioLoadTokenRef.current += 1;
+      setScenes((prev) => [...prev, ...imported]);
+      setActiveSceneId(imported[0].id);
+      setAudioFile(null);
+      setBackupFeedback({
+        kind: 'ok',
+        text: `${imported.length} scène${imported.length > 1 ? 's' : ''} importée${imported.length > 1 ? 's' : ''} avec succès.`,
+      });
+    } catch (err) {
+      setBackupFeedback({
+        kind: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : "Impossible d'importer ce fichier.",
+      });
+    }
+  };
 
   const youtubeVideoId = extractYouTubeId(activeScene.youtubeUrl);
 
@@ -279,6 +349,10 @@ export function App() {
         bookmarks={activeScene.bookmarks ?? []}
         onAddBookmark={handleAddBookmark}
         onDeleteBookmark={handleDeleteBookmark}
+        youtubeUrl={activeScene.youtubeUrl}
+        recordings={activeScene.recordings ?? []}
+        onAddRecording={handleAddRecording}
+        onDeleteRecording={handleDeleteRecording}
         onToggleDifficult={handleToggleDifficult}
         onSetLineTime={handleSetLineTime}
         onClearLineTimes={handleClearLineTimes}
@@ -297,6 +371,60 @@ export function App() {
         onDeleteScene={handleDeleteScene}
         onRenameActiveScene={handleRenameActiveScene}
       />
+      <div className="backup-bar-wrap">
+        <div className="backup-bar">
+          <span className="muted backup-bar-label">
+            Transfert PC ↔ Téléphone (JSON)
+          </span>
+          <div className="btn-row">
+            <button
+              type="button"
+              className="btn btn-ghost backup-btn"
+              onClick={handleExportActiveScene}
+              title="Exporter la scène active (texte, rôles, repères et timecodes)"
+            >
+              <Download size={16} />{' '}
+              {scenes.length > 1 ? 'Exporter cette scène' : 'Exporter (.json)'}
+            </button>
+            {scenes.length > 1 && (
+              <button
+                type="button"
+                className="btn btn-ghost backup-btn"
+                onClick={handleExportAllScenes}
+                title="Exporter toutes les scènes de la bibliothèque"
+              >
+                <Download size={16} /> Exporter tout ({scenes.length})
+              </button>
+            )}
+            <input
+              ref={backupInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImportBackup}
+              style={{ display: 'none' }}
+            />
+            <button
+              type="button"
+              className="btn btn-ghost backup-btn"
+              onClick={() => backupInputRef.current?.click()}
+              title="Importer un fichier de sauvegarde Singora (.json)"
+            >
+              <Upload size={16} /> Importer (.json)
+            </button>
+          </div>
+        </div>
+        {backupFeedback && (
+          <p
+            className={
+              backupFeedback.kind === 'error'
+                ? 'yt-error backup-feedback'
+                : 'backup-feedback is-ok'
+            }
+          >
+            {backupFeedback.text}
+          </p>
+        )}
+      </div>
       <ImportView
         rawText={activeScene.rawText}
         onRawTextChange={handleRawTextChange}

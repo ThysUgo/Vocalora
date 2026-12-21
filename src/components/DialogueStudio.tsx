@@ -6,11 +6,13 @@ import {
   useState,
 } from 'react';
 import {
+  Activity,
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
   Clock,
   Flag,
+  Mic,
   Music,
   RotateCcw,
   SlidersHorizontal,
@@ -23,8 +25,10 @@ import { useTTS } from '../hooks/useTTS';
 import { useWakeLock } from '../hooks/useWakeLock';
 import { getCueText, maskLine } from '../utils/textMasker';
 import type { MaskLevel, ScriptLine } from '../types/script';
-import type { SongBookmark } from '../utils/storage';
+import type { SavedRecording, SongBookmark } from '../utils/storage';
 import { PboPlayer } from './PboPlayer';
+import { PitchMonitor } from './PitchMonitor';
+import { SelfRecorder } from './SelfRecorder';
 import { YouTubePlayer } from './YouTubePlayer';
 
 interface DialogueStudioProps {
@@ -37,6 +41,10 @@ interface DialogueStudioProps {
   bookmarks: SongBookmark[];
   onAddBookmark: (bookmark: Omit<SongBookmark, 'id'>) => void;
   onDeleteBookmark: (id: string) => void;
+  youtubeUrl: string;
+  recordings: SavedRecording[];
+  onAddRecording: (recording: SavedRecording, blob: Blob) => void | Promise<void>;
+  onDeleteRecording: (recordingId: string) => void;
   onToggleDifficult: (lineId: number) => void;
   onSetLineTime: (lineId: number, startTime: number | undefined) => void;
   onClearLineTimes: () => void;
@@ -68,6 +76,10 @@ export function DialogueStudio({
   bookmarks,
   onAddBookmark,
   onDeleteBookmark,
+  youtubeUrl,
+  recordings,
+  onAddRecording,
+  onDeleteRecording,
   onToggleDifficult,
   onSetLineTime,
   onClearLineTimes,
@@ -158,6 +170,8 @@ export function DialogueStudio({
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [syncMode, setSyncMode] = useState(false);
   const [karaokeFollow, setKaraokeFollow] = useState(true);
+  const [showRecorder, setShowRecorder] = useState(false);
+  const [showPitch, setShowPitch] = useState(false);
   const [seekRequest, setSeekRequest] = useState<{
     time: number;
     id: number;
@@ -524,6 +538,23 @@ export function DialogueStudio({
               </button>
             </>
           )}
+          <button
+            type="button"
+            className={`btn ${showRecorder ? 'btn-active' : 'btn-ghost'}`}
+            onClick={() => setShowRecorder((prev) => !prev)}
+            title="S'enregistrer au micro et sauvegarder ses prises"
+          >
+            <Mic size={16} /> Enregistrer
+            {recordings.length > 0 ? ` (${recordings.length})` : ''}
+          </button>
+          <button
+            type="button"
+            className={`btn ${showPitch ? 'btn-active' : 'btn-ghost'}`}
+            onClick={() => setShowPitch((prev) => !prev)}
+            title="Vérifier la justesse de votre voix en direct"
+          >
+            <Activity size={16} /> Justesse
+          </button>
         </div>
       </header>
       {ttsSupported && showTtsSettings && (
@@ -643,6 +674,26 @@ export function DialogueStudio({
               </button>
             </div>
           </section>
+        </div>
+      )}
+      {showRecorder && (
+        <div className="pbo-wrapper">
+          <SelfRecorder
+            hasMusic={hasMusic}
+            audioTime={audioTime}
+            audioFileName={audioFile?.name}
+            youtubeUrl={youtubeUrl}
+            youtubeVideoId={youtubeVideoId}
+            recordings={recordings}
+            onAddRecording={onAddRecording}
+            onDeleteRecording={onDeleteRecording}
+            onSeekAudio={handleSeekAudio}
+          />
+        </div>
+      )}
+      {showPitch && (
+        <div className="pbo-wrapper">
+          <PitchMonitor hasMusic={hasMusic} />
         </div>
       )}
 
