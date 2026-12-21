@@ -74,47 +74,6 @@ function loadYouTubeApi(): Promise<YTNamespace> {
   return ytApiPromise;
 }
 
-export function extractYouTubeId(input: string): string | null {
-  const trimmed = input.trim();
-  if (!trimmed) return null;
-  if (/^[A-Za-z0-9_-]{11}$/.test(trimmed)) return trimmed;
-
-  try {
-    const normalized = /^https?:\/\//i.test(trimmed)
-      ? trimmed
-      : `https://${trimmed}`;
-    const url = new URL(normalized);
-    const host = url.hostname.replace(/^www\./, '').toLowerCase();
-
-    if (host === 'youtu.be') {
-      const id = url.pathname.slice(1).split('/')[0];
-      return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
-    }
-
-    if (
-      host === 'youtube.com' ||
-      host === 'm.youtube.com' ||
-      host === 'music.youtube.com'
-    ) {
-      const v = url.searchParams.get('v');
-      if (v && /^[A-Za-z0-9_-]{11}$/.test(v)) return v;
-
-      const parts = url.pathname.split('/').filter(Boolean);
-      if (
-        parts.length >= 2 &&
-        (parts[0] === 'embed' || parts[0] === 'shorts' || parts[0] === 'live') &&
-        /^[A-Za-z0-9_-]{11}$/.test(parts[1])
-      ) {
-        return parts[1];
-      }
-    }
-  } catch {
-    return null;
-  }
-
-  return null;
-}
-
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
   const mins = Math.floor(seconds / 60);
@@ -187,22 +146,14 @@ export function YouTubePlayer({
 
   useEffect(() => {
     let cancelled = false;
-    setIsReady(false);
-    setIsPlaying(false);
-    setCurrentTime(0);
-    setDuration(0);
-    setPlaybackRate(1);
-    setLoopA(null);
-    setLoopB(null);
-    setLoopEnabled(false);
-    setYtError(null);
+    const container = containerRef.current;
 
     loadYouTubeApi().then((YT) => {
-      if (cancelled || !containerRef.current) return;
+      if (cancelled || !container) return;
 
       const hostEl = document.createElement('div');
-      containerRef.current.innerHTML = '';
-      containerRef.current.appendChild(hostEl);
+      container.innerHTML = '';
+      container.appendChild(hostEl);
 
       playerRef.current = new YT.Player(hostEl, {
         videoId,
@@ -254,8 +205,8 @@ export function YouTubePlayer({
       cancelled = true;
       playerRef.current?.destroy();
       playerRef.current = null;
-      if (containerRef.current) {
-        containerRef.current.innerHTML = '';
+      if (container) {
+        container.innerHTML = '';
       }
     };
   }, [videoId]);

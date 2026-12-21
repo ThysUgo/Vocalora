@@ -57,6 +57,7 @@ export function useAudioRecorder() {
   const timerRef = useRef<number | null>(null);
   const startedAtRef = useRef<number>(0);
   const takeUrlRef = useRef<string | null>(null);
+  const startingRef = useRef(false);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -82,22 +83,25 @@ export function useAudioRecorder() {
 
   const startRecording = useCallback(async (): Promise<boolean> => {
     if (!isSupported) {
-      setError("L'enregistrement audio n'est pas pris en charge par ce navigateur.");
+            setError("L'enregistrement audio n'est pas pris en charge par ce navigateur.");
       return false;
     }
+    if (startingRef.current) return false;
     if (recorderRef.current && recorderRef.current.state === 'recording') {
       return false;
     }
 
+    startingRef.current = true;
     setError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // On garde le flux tout de suite : si MediaRecorder échoue, le catch coupe le micro.
+      streamRef.current = stream;
       const preferredMime = pickSupportedMimeType();
       const recorder = preferredMime
         ? new MediaRecorder(stream, { mimeType: preferredMime })
         : new MediaRecorder(stream);
 
-      streamRef.current = stream;
       recorderRef.current = recorder;
       chunksRef.current = [];
       startedAtRef.current = Date.now();
@@ -143,9 +147,11 @@ export function useAudioRecorder() {
       return true;
     } catch (err) {
       releaseStream();
-      setIsRecording(false);
+            setIsRecording(false);
       setError(formatMicError(err));
       return false;
+    } finally {
+      startingRef.current = false;
     }
   }, [isSupported, releaseStream, stopTimer]);
 

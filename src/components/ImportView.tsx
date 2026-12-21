@@ -3,7 +3,7 @@ import { FileText, Music, Upload, X } from 'lucide-react';
 import { parseScript } from '../utils/scriptParser';
 import { extractScriptFromPdf } from '../utils/pdfImport';
 import type { ScriptLine } from '../types/script';
-import { extractYouTubeId } from './YouTubePlayer';
+import { extractYouTubeId } from '../utils/youtube';
 
 interface ImportViewProps {
   rawText: string;

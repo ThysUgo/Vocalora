@@ -43,7 +43,10 @@ interface DialogueStudioProps {
   onDeleteBookmark: (id: string) => void;
   youtubeUrl: string;
   recordings: SavedRecording[];
-  onAddRecording: (recording: SavedRecording, blob: Blob) => void | Promise<void>;
+  onAddRecording: (
+    recording: SavedRecording,
+    blob: Blob,
+  ) => void | boolean | Promise<void | boolean>;
   onDeleteRecording: (recordingId: string) => void;
   onToggleDifficult: (lineId: number) => void;
   onSetLineTime: (lineId: number, startTime: number | undefined) => void;
@@ -314,9 +317,7 @@ export function DialogueStudio({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [visibleLines.length, hasMusic, syncMode, handleStampCurrentLine]);
 
-  useEffect(() => {
-    if (!hasMusic || !karaokeFollow || syncMode || !audioPlaying) return;
-
+  if (hasMusic && karaokeFollow && !syncMode && audioPlaying) {
     let matchedIndex = -1;
     let bestTime = -1;
     for (let i = 0; i < visibleLines.length; i++) {
@@ -326,19 +327,11 @@ export function DialogueStudio({
         matchedIndex = i;
       }
     }
-
     if (matchedIndex !== -1 && matchedIndex !== safeIndex) {
       setActiveIndex(matchedIndex);
     }
-  }, [
-    hasMusic,
-    karaokeFollow,
-    syncMode,
-    audioPlaying,
-    audioTime,
-    visibleLines,
-    safeIndex,
-  ]);
+  }
+
   useEffect(() => {
     const current = visibleLines[safeIndex];
     if (!current) return;
@@ -346,8 +339,17 @@ export function DialogueStudio({
       .getElementById(`line-${current.id}`)
       ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [safeIndex, visibleLines]);
+  const currentLineId = currentLine?.id;
+  const currentLineText = currentLine?.text;
+  const currentLineCharacter = currentLine?.character;
+
   useEffect(() => {
-    if (!ttsEnabled || !currentLine) {
+    if (
+      !ttsEnabled ||
+      currentLineId === undefined ||
+      currentLineText === undefined ||
+      currentLineCharacter === undefined
+    ) {
       stop();
       return;
     }
@@ -358,12 +360,12 @@ export function DialogueStudio({
     }
 
     const spokenText = cueMode
-      ? getCueText(currentLine.text).replace(/^…\s*/, '')
-      : currentLine.text;
+      ? getCueText(currentLineText).replace(/^…\s*/, '')
+      : currentLineText;
 
     speak(
       spokenText,
-      currentLine.character,
+      currentLineCharacter,
       () => {
         setActiveIndex((prev) =>
           prev < visibleLines.length - 1 ? prev + 1 : prev,
@@ -375,9 +377,9 @@ export function DialogueStudio({
     return () => stop();
   }, [
     ttsEnabled,
-    currentLine?.id,
-    currentLine?.text,
-    currentLine?.character,
+    currentLineId,
+    currentLineText,
+    currentLineCharacter,
     isCurrentUser,
     cueMode,
     visibleLines.length,
@@ -620,6 +622,7 @@ export function DialogueStudio({
       {!audioFile && youtubeVideoId && (
         <div className="pbo-wrapper">
           <YouTubePlayer
+            key={youtubeVideoId}
             videoId={youtubeVideoId}
             onRemove={onRemoveYoutube}
             bookmarks={bookmarks}

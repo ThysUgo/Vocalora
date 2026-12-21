@@ -15,7 +15,7 @@ import {
 import { ImportView } from './components/ImportView';
 import { DialogueStudio } from './components/DialogueStudio';
 import { SceneLibrary } from './components/SceneLibrary';
-import { extractYouTubeId } from './components/YouTubePlayer';
+import { extractYouTubeId } from './utils/youtube';
 import { exportScenesToJson, parseScenesBackup } from './utils/sceneBackup';
 import type { ScriptLine } from './types/script';
 
@@ -37,12 +37,16 @@ const INITIAL_SCENE: SceneItem = {
   updatedAt: 0,
 };
 
+const STORAGE_ERROR_TEXT =
+  "Sauvegarde locale impossible (espace plein ou navigation privée) : vos dernières modifications risquent d'être perdues au rechargement. Pensez à exporter vos scènes en JSON.";
+
 export function App() {
   const [scenes, setScenes] = useState<SceneItem[]>([INITIAL_SCENE]);
   const [activeSceneId, setActiveSceneId] = useState<string>(INITIAL_SCENE.id);
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [view, setView] = useState<'import' | 'dialogue'>('import');
   const [isLoaded, setIsLoaded] = useState(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
   const [backupFeedback, setBackupFeedback] = useState<{
     kind: 'ok' | 'error';
     text: string;
@@ -74,7 +78,9 @@ export function App() {
 
   useEffect(() => {
     if (!isLoaded) return;
-    saveLibrary(scenes, activeSceneId).catch(() => {});
+    saveLibrary(scenes, activeSceneId).catch(() => {
+      setStorageError(STORAGE_ERROR_TEXT);
+    });
   }, [isLoaded, scenes, activeSceneId]);
 
   const loadAudioForScene = (sceneId: string) => {
@@ -236,7 +242,11 @@ export function App() {
     const targetId = activeScene.id;
     audioLoadTokenRef.current += 1;
     setAudioFile(file);
-    saveSceneAudio(targetId, file).catch(() => {});
+    saveSceneAudio(targetId, file).catch(() => {
+      setStorageError(
+        "Impossible de mémoriser ce fichier audio sur l'appareil (espace plein ?). Il sera à réimporter au prochain démarrage.",
+      );
+    });
     updateActiveScene((scene) => ({
       ...scene,
       hasAudio: file !== null,
@@ -277,12 +287,23 @@ export function App() {
       bookmarks: (scene.bookmarks ?? []).filter((b) => b.id !== bookmarkId),
     }));
   };
-  const handleAddRecording = async (recording: SavedRecording, blob: Blob) => {
-    await saveRecordingAudio(recording.id, blob).catch(() => {});
+  const handleAddRecording = async (
+    recording: SavedRecording,
+    blob: Blob,
+  ): Promise<boolean> => {
+    try {
+      await saveRecordingAudio(recording.id, blob);
+    } catch {
+      setStorageError(
+        "La prise n'a pas pu être sauvegardée (espace de stockage plein ou navigation privée). Téléchargez-la pour ne pas la perdre.",
+      );
+      return false;
+    }
     updateActiveScene((scene) => ({
       ...scene,
       recordings: [recording, ...(scene.recordings ?? [])],
     }));
+    return true;
   };
 
   const handleDeleteRecording = (recordingId: string) => {
@@ -296,7 +317,7 @@ export function App() {
     exportScenesToJson([activeScene], activeScene.title || 'singora-scene');
     setBackupFeedback({
       kind: 'ok',
-      text: `Scène « ${activeScene.title.trim() || 'Sans titre'} » exportée en JSON.`,
+      text: `Scène « ${activeScene.title.trim() || 'Sans titre'} » exportée en JSON (sans les fichiers audio ni les prises).`,
     });
   };
 
@@ -304,7 +325,7 @@ export function App() {
     exportScenesToJson(scenes, 'singora-bibliotheque');
     setBackupFeedback({
       kind: 'ok',
-      text: `${scenes.length} scène${scenes.length > 1 ? 's' : ''} exportée${scenes.length > 1 ? 's' : ''} en JSON.`,
+      text: `${scenes.length} scène${scenes.length > 1 ? 's' : ''} exportée${scenes.length > 1 ? 's' : ''} en JSON (sans les fichiers audio ni les prises).`,
     });
   };
 
@@ -337,8 +358,23 @@ export function App() {
 
   const youtubeVideoId = extractYouTubeId(activeScene.youtubeUrl);
 
+  const storageBanner = storageError ? (
+    <p className="yt-error backup-feedback" role="alert">
+      {storageError}{' '}
+      <button
+        type="button"
+        className="btn btn-ghost"
+        onClick={() => setStorageError(null)}
+      >
+        OK
+      </button>
+    </p>
+  ) : null;
+
   if (view === 'dialogue') {
     return (
+      <>
+        {storageBanner}
       <DialogueStudio
         lines={activeScene.lines}
         userRoles={activeScene.userRoles}
@@ -358,11 +394,13 @@ export function App() {
         onClearLineTimes={handleClearLineTimes}
         onBack={() => setView('import')}
       />
+      </>
     );
   }
 
   return (
     <div>
+      {storageBanner}
       <SceneLibrary
         scenes={scenes}
         activeSceneId={activeScene.id}
@@ -381,7 +419,7 @@ export function App() {
               type="button"
               className="btn btn-ghost backup-btn"
               onClick={handleExportActiveScene}
-              title="Exporter la scène active (texte, rôles, repères et timecodes)"
+              title="Exporter la scène active (texte, rôles, repères et timecodes ; sans audio ni prises)"
             >
               <Download size={16} />{' '}
               {scenes.length > 1 ? 'Exporter cette scène' : 'Exporter (.json)'}

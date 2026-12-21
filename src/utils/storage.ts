@@ -36,19 +36,7 @@ export interface SceneItem {
   audioFileName?: string;
   bookmarks?: SongBookmark[];
   recordings?: SavedRecording[];
-  updatedAt: number;
-}
-
-export interface SceneItem {
-  id: string;
-  title: string;
-  rawText: string;
-  lines: ScriptLine[];
-  userRoles: string[];
-  youtubeUrl: string;
-  hasAudio: boolean;
-  audioFileName?: string;
-  updatedAt: number;
+    updatedAt: number;
 }
 
 interface SavedLibrary {

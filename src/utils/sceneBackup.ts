@@ -165,7 +165,7 @@ export function parseScenesBackup(jsonText: string): SceneItem[] {
     throw new Error('Fichier JSON invalide ou corrompu.');
   }
 
-  let rawScenes: unknown[] = [];
+  let rawScenes: unknown[];
   if (isRecord(parsed) && Array.isArray(parsed.scenes)) {
     rawScenes = parsed.scenes;
   } else if (Array.isArray(parsed)) {

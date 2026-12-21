@@ -5,6 +5,8 @@ export interface PitchReading {
   noteFr: string;
   noteIntl: string;
   octave: number;
+  noteIndex: number;
+  midiFloat: number;
   cents: number;
   status: 'flat' | 'in-tune' | 'sharp';
 }
@@ -46,6 +48,7 @@ const YIN_THRESHOLD = 0.15;
 const IN_TUNE_CENTS = 15;
 const UPDATE_INTERVAL_MS = 50;
 const HOLD_DURATION_MS = 350;
+const CURVE_SLOTS = 80;
 
 function detectPitchYIN(buffer: Float32Array, sampleRate: number): number | null {
   let rmsSum = 0;
@@ -128,6 +131,8 @@ function frequencyToPitch(frequency: number): PitchReading {
     noteFr: NOTES_FR[noteIndex],
     noteIntl: NOTES_INTL[noteIndex],
     octave,
+    noteIndex,
+    midiFloat,
     cents,
     status,
   };
@@ -168,6 +173,7 @@ export function usePitchDetector() {
 
   const [isListening, setIsListening] = useState(false);
   const [pitch, setPitch] = useState<PitchReading | null>(null);
+  const [curve, setCurve] = useState<(PitchReading | null)[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -176,6 +182,8 @@ export function usePitchDetector() {
   const historyRef = useRef<number[]>([]);
   const lastHeardAtRef = useRef<number>(0);
   const lastUiUpdateRef = useRef<number>(0);
+  const curveRef = useRef<(PitchReading | null)[]>([]);
+  const startingRef = useRef(false);
 
   const stopListening = useCallback(() => {
     if (rafRef.current !== null) {
@@ -191,8 +199,11 @@ export function usePitchDetector() {
       audioCtxRef.current = null;
     }
     historyRef.current = [];
+    curveRef.current = [];
+    startingRef.current = false;
     setIsListening(false);
     setPitch(null);
+    setCurve([]);
   }, []);
 
   const startListening = useCallback(async () => {
@@ -200,8 +211,9 @@ export function usePitchDetector() {
       setError("L'analyse audio n'est pas prise en charge par ce navigateur.");
       return;
     }
-    if (audioCtxRef.current) return;
+    if (audioCtxRef.current || startingRef.current) return;
 
+    startingRef.current = true;
     setError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -211,6 +223,8 @@ export function usePitchDetector() {
           autoGainControl: false,
         },
       });
+      // Flux gardé tout de suite : stopListening() le coupe si la suite échoue.
+      streamRef.current = stream;
 
       const AudioCtx =
         window.AudioContext ||
@@ -226,7 +240,6 @@ export function usePitchDetector() {
       analyser.fftSize = 2048;
       source.connect(analyser);
 
-      streamRef.current = stream;
       audioCtxRef.current = ctx;
       historyRef.current = [];
       lastHeardAtRef.current = 0;
@@ -234,6 +247,15 @@ export function usePitchDetector() {
       setIsListening(true);
 
       const buffer = new Float32Array(analyser.fftSize);
+
+      const pushCurve = (point: PitchReading | null) => {
+        const prev = curveRef.current;
+        if (point === null && !prev.some((p) => p !== null)) return;
+        const next = [...prev, point];
+        if (next.length > CURVE_SLOTS) next.shift();
+        curveRef.current = next;
+        setCurve(next);
+      };
 
       const tick = (now: number) => {
         if (!audioCtxRef.current) return;
@@ -247,10 +269,13 @@ export function usePitchDetector() {
             const history = historyRef.current;
             history.push(detected);
             if (history.length > 5) history.shift();
-            setPitch(frequencyToPitch(median(history)));
+            const reading = frequencyToPitch(median(history));
+            setPitch(reading);
+            pushCurve(reading);
           } else if (now - lastHeardAtRef.current > HOLD_DURATION_MS) {
             historyRef.current = [];
             setPitch(null);
+            pushCurve(null);
           }
         }
         rafRef.current = window.requestAnimationFrame(tick);
@@ -273,6 +298,7 @@ export function usePitchDetector() {
     isSupported,
     isListening,
     pitch,
+    curve,
     error,
     startListening,
     stopListening,

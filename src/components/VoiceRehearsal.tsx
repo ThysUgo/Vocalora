@@ -155,42 +155,46 @@ export function VoiceRehearsal({
     if (!currentLine || !isUserLine || !spokenFull) {
       return { matched: 0, total: 0, ratio: 0, isComplete: false };
     }
-    return evaluateLineMatch(currentLine.text, spokenFull);
+        return evaluateLineMatch(currentLine.text, spokenFull);
   }, [currentLine, isUserLine, spokenFull]);
+
+  // Nouvelle réplique : on réinitialise l'état pendant le rendu (pas dans un effet)
+  const [trackedLineId, setTrackedLineId] = useState(currentLineId);
+  if (trackedLineId !== currentLineId) {
+    setTrackedLineId(currentLineId);
+    setJustValidated(false);
+  }
+
+  // Erreur micro ou fin de scène : la session s'arrête
+  if (isSessionActive && (error || currentLineId === null)) {
+    setIsSessionActive(false);
+  }
 
   useEffect(() => {
     validatedLineIdRef.current = null;
-    setJustValidated(false);
     if (advanceTimerRef.current !== null) {
       window.clearTimeout(advanceTimerRef.current);
       advanceTimerRef.current = null;
     }
     resetTranscript();
-  }, [currentLineId, resetTranscript]);
+    }, [currentLineId, resetTranscript]);
 
   useEffect(() => {
-    if (error && isSessionActive) {
-      setIsSessionActive(false);
-    }
-  }, [error, isSessionActive]);
-
-  useEffect(() => {
-    if (!isSessionActive) return;
-
     if (currentLineId === null) {
       stopListening();
-      setIsSessionActive(false);
       return;
     }
+
+    if (!isSessionActive) return;
 
     let cancelled = false;
     let delayTimer: number | null = null;
 
     if (isUserLine) {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
-      setIsSpeakingPartner(false);
+      // isSpeakingPartner repasse à false dans le cleanup de la réplique partenaire
 
       if (!isListeningRef.current) {
         delayTimer = window.setTimeout(() => {
@@ -215,7 +219,6 @@ export function VoiceRehearsal({
       typeof window === 'undefined' ||
       !('speechSynthesis' in window)
     ) {
-      setIsSpeakingPartner(false);
       return () => {
         cancelled = true;
       };
@@ -282,7 +285,13 @@ export function VoiceRehearsal({
       cancelled = true;
       if (delayTimer !== null) window.clearTimeout(delayTimer);
       utterance.onstart = null;
-      utterance.onend = null;
+      utterance.onend = null;      if (!cancelled) setIsSpeakingPartner(false);
+    };
+
+    // isSpeakingPartner passe à true dans utterance.onstart
+    window.speechSynthesis.speak(utterance);
+
+    return () => {
       utterance.onerror = null;
       window.speechSynthesis.cancel();
       setIsSpeakingPartner(false);

@@ -70,9 +70,11 @@ export function useSpeechRecognition(lang: string) {
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const shouldListenRef = useRef(false);
   const resultOffsetRef = useRef(0);
-  const lastResultsLengthRef = useRef(0);
+    const lastResultsLengthRef = useRef(0);
   const committedPrefixRef = useRef('');
   const latestFinalRef = useRef('');
+  const latestInterimRef = useRef('');
+  const startSessionRef = useRef<(targetLang: string) => void>(() => {});
   const restartTimerRef = useRef<number | null>(null);
 
   const clearRestartTimer = useCallback(() => {
@@ -86,6 +88,7 @@ export function useSpeechRecognition(lang: string) {
     resultOffsetRef.current = lastResultsLengthRef.current;
     committedPrefixRef.current = '';
     latestFinalRef.current = '';
+    latestInterimRef.current = '';
     setTranscript('');
     setInterimTranscript('');
   }, []);
@@ -148,6 +151,7 @@ export function useSpeechRecognition(lang: string) {
 
         const combinedFinal = `${committedPrefixRef.current} ${finalSegment}`.trim();
         latestFinalRef.current = combinedFinal;
+        latestInterimRef.current = interimSegment.trim();
         setTranscript(combinedFinal);
         setInterimTranscript(interimSegment.trim());
       };
@@ -163,11 +167,14 @@ export function useSpeechRecognition(lang: string) {
 
       recognition.onend = () => {
         if (shouldListenRef.current) {
-          committedPrefixRef.current = latestFinalRef.current;
+          // On garde aussi le texte encore provisoire pour ne pas perdre de mots au redémarrage
+          committedPrefixRef.current =
+            `${latestFinalRef.current} ${latestInterimRef.current}`.trim();
+          latestInterimRef.current = '';
           clearRestartTimer();
           restartTimerRef.current = window.setTimeout(() => {
             if (shouldListenRef.current) {
-              startSession(targetLang);
+              startSessionRef.current(targetLang);
             }
           }, 250);
         } else {
@@ -186,6 +193,10 @@ export function useSpeechRecognition(lang: string) {
     [clearRestartTimer],
   );
 
+  useEffect(() => {
+    startSessionRef.current = startSession;
+  }, [startSession]);
+
   const startListening = useCallback(() => {
     if (!isSupported) {
       setError(
@@ -197,6 +208,7 @@ export function useSpeechRecognition(lang: string) {
     setError(null);
     committedPrefixRef.current = '';
     latestFinalRef.current = '';
+    latestInterimRef.current = '';
     setTranscript('');
     setInterimTranscript('');
     shouldListenRef.current = true;

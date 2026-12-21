@@ -24,7 +24,10 @@ interface SelfRecorderProps {
   youtubeUrl: string;
   youtubeVideoId: string | null;
   recordings: SavedRecording[];
-  onAddRecording: (recording: SavedRecording, blob: Blob) => void | Promise<void>;
+  onAddRecording: (
+    recording: SavedRecording,
+    blob: Blob,
+  ) => void | boolean | Promise<void | boolean>;
   onDeleteRecording: (recordingId: string) => void;
   onSeekAudio: (time: number) => void;
 }
@@ -167,7 +170,8 @@ export function SelfRecorder({
       audioFileName: !resolvedYoutubeUrl ? audioFileName : undefined,
       mimeType: take.mimeType,
     };
-    await onAddRecording(newRecording, take.blob);
+    const saved = await onAddRecording(newRecording, take.blob);
+    if (saved === false) return; // on garde la prise en mémoire
     setLabel('');
     setTakeStartTime(undefined);
     clearTake();
@@ -194,7 +198,8 @@ export function SelfRecorder({
       mimeType: file.type || 'audio/webm',
     };
 
-    await onAddRecording(newRecording, file);
+    const saved = await onAddRecording(newRecording, file);
+    if (saved === false) return;
     const previewUrl = URL.createObjectURL(file);
     setLoadedUrls((prev) => ({ ...prev, [newRecording.id]: previewUrl }));
   };

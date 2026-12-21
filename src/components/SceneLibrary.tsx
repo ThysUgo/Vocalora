@@ -1,5 +1,5 @@
 import { BookOpen, Music, Play, Plus, Trash2 } from 'lucide-react';
-import { extractYouTubeId } from './YouTubePlayer';
+import { extractYouTubeId } from '../utils/youtube';
 import type { SceneItem } from '../utils/storage';
 
 interface SceneLibraryProps {
