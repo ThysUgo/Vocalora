@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+export interface SpeakOptions {
+  rate?: number;
+  voiceURI?: string;
+}
 
 export function useTTS() {
   const isSupported =
     typeof window !== 'undefined' && 'speechSynthesis' in window;
 
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const charVoiceMapRef = useRef(new Map());
   const utteranceIdRef = useRef(0);
@@ -15,6 +20,9 @@ export function useTTS() {
     const loadVoices = () => {
       const all = window.speechSynthesis.getVoices();
       const french = all.filter((v) => v.lang.toLowerCase().startsWith('fr'));
+      const selected = french.length > 0 ? french : all;
+      voicesRef.current = selected;
+      setVoices(selected);
       voicesRef.current = french.length > 0 ? french : all;
     };
 
@@ -35,7 +43,12 @@ export function useTTS() {
   }, [isSupported]);
 
   const speak = useCallback(
-    (text: string, character: string, onEnd?: () => void) => {
+    (
+      text: string,
+      character: string,
+      onEnd?: () => void,
+      options?: SpeakOptions,
+    ) => {
       if (!isSupported || !text.trim()) return;
 
       const currentId = ++utteranceIdRef.current;
@@ -45,20 +58,33 @@ export function useTTS() {
       if (voicesRef.current.length === 0) {
         const all = window.speechSynthesis.getVoices();
         const french = all.filter((v) => v.lang.toLowerCase().startsWith('fr'));
-        voicesRef.current = french.length > 0 ? french : all;
+        const selected = french.length > 0 ? french : all;
+        voicesRef.current = selected;
+        setVoices(selected);
       }
 
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = 'fr-FR';
+      utterance.rate = options?.rate ?? 1;
 
-      const voices = voicesRef.current;
-      if (voices.length > 0) {
-        let index = charVoiceMapRef.current.get(character);
-        if (index === undefined) {
-          index = charVoiceMapRef.current.size % voices.length;
-          charVoiceMapRef.current.set(character, index);
+      const availableVoices = voicesRef.current;
+      if (availableVoices.length > 0) {
+        const preferred = options?.voiceURI
+          ? availableVoices.find((v) => v.voiceURI === options.voiceURI)
+          : undefined;
+
+        if (preferred) {
+          utterance.voice = preferred;
+          utterance.lang = preferred.lang;
+        } else {
+          let index = charVoiceMapRef.current.get(character);
+          if (index === undefined) {
+            index = charVoiceMapRef.current.size % availableVoices.length;
+            charVoiceMapRef.current.set(character, index);
+          }
+          utterance.voice = availableVoices[index];
+          utterance.lang = availableVoices[index].lang;
         }
-        utterance.voice = voices[index];
       }
 
       utterance.onstart = () => {
@@ -84,5 +110,5 @@ export function useTTS() {
     [isSupported],
   );
 
-  return { isSupported, isSpeaking, speak, stop };
+  return { isSupported, isSpeaking, voices, speak, stop };
 }

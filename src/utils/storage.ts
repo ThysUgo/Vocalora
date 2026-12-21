@@ -1,39 +1,139 @@
 import { del, get, set } from 'idb-keyval';
 import type { ScriptLine } from '../types/script';
 
-const TEXT_KEY = 'repetiteur-text-v1';
-const AUDIO_KEY = 'repetiteur-audio-v1';
+const LEGACY_TEXT_KEY = 'repetiteur-text-v1';
+const LEGACY_AUDIO_KEY = 'repetiteur-audio-v1';
 
-export interface SavedTextSession {
+const LIBRARY_KEY = 'singora-library-v1';
+const AUDIO_KEY_PREFIX = 'singora-audio-';
+export interface SongBookmark {
+  id: string;
+  label: string;
+  start: number;
+  end?: number;
+}
+
+export interface SceneItem {
+  id: string;
+  title: string;
+  rawText: string;
+  lines: ScriptLine[];
+  userRoles: string[];
+  youtubeUrl: string;
+  hasAudio: boolean;
+  audioFileName?: string;
+  bookmarks?: SongBookmark[];
+  updatedAt: number;
+}
+
+export interface SceneItem {
+  id: string;
+  title: string;
+  rawText: string;
+  lines: ScriptLine[];
+  userRoles: string[];
+  youtubeUrl: string;
+  hasAudio: boolean;
+  audioFileName?: string;
+  updatedAt: number;
+}
+
+interface SavedLibrary {
+  scenes: SceneItem[];
+  activeSceneId: string;
+}
+
+interface LegacyTextSession {
   rawText: string;
   lines: ScriptLine[];
   userRoles: string[];
   youtubeUrl?: string;
 }
 
-export async function loadSession(): Promise<{
-  text: SavedTextSession | null;
-  audioFile: File | null;
-}> {
-  const [text, audioFile] = await Promise.all([
-    get<SavedTextSession>(TEXT_KEY),
-    get<File>(AUDIO_KEY),
+function audioKey(sceneId: string): string {
+  return `${AUDIO_KEY_PREFIX}${sceneId}`;
+}
+
+export function createSceneId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `scene-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export async function loadLibrary(): Promise<{
+  scenes: SceneItem[];
+  activeSceneId: string;
+  activeAudioFile: File | null;
+} | null> {
+  const saved = await get<SavedLibrary>(LIBRARY_KEY);
+  if (saved && Array.isArray(saved.scenes) && saved.scenes.length > 0) {
+    const activeId = saved.scenes.some((s) => s.id === saved.activeSceneId)
+      ? saved.activeSceneId
+      : saved.scenes[0].id;
+    const activeAudioFile = (await get<File>(audioKey(activeId))) ?? null;
+    return {
+      scenes: saved.scenes,
+      activeSceneId: activeId,
+      activeAudioFile,
+    };
+  }
+
+  const [legacyText, legacyAudio] = await Promise.all([
+    get<LegacyTextSession>(LEGACY_TEXT_KEY),
+    get<File>(LEGACY_AUDIO_KEY),
   ]);
 
+  if (!legacyText && !legacyAudio) {
+    return null;
+  }
+
+  const id = createSceneId();
+  const migratedScene: SceneItem = {
+    id,
+    title: 'Ma première scène',
+    rawText: legacyText?.rawText ?? '',
+    lines: legacyText?.lines ?? [],
+    userRoles: legacyText?.userRoles ?? [],
+    youtubeUrl: legacyText?.youtubeUrl ?? '',
+    hasAudio: Boolean(legacyAudio),
+    audioFileName: legacyAudio?.name,
+    updatedAt: Date.now(),
+  };
+
+  if (legacyAudio) {
+    await set(audioKey(id), legacyAudio);
+  }
+  await set(LIBRARY_KEY, {
+    scenes: [migratedScene],
+    activeSceneId: id,
+  });
+
   return {
-    text: text ?? null,
-    audioFile: audioFile ?? null,
+    scenes: [migratedScene],
+    activeSceneId: id,
+    activeAudioFile: legacyAudio ?? null,
   };
 }
 
-export async function saveTextSession(session: SavedTextSession): Promise<void> {
-  await set(TEXT_KEY, session);
+export async function saveLibrary(
+  scenes: SceneItem[],
+  activeSceneId: string,
+): Promise<void> {
+  await set(LIBRARY_KEY, { scenes, activeSceneId });
 }
 
-export async function saveAudioFile(file: File | null): Promise<void> {
+export async function loadSceneAudio(sceneId: string): Promise<File | null> {
+  return (await get<File>(audioKey(sceneId))) ?? null;
+}
+
+export async function saveSceneAudio(
+  sceneId: string,
+  file: File | null,
+): Promise<void> {
   if (file) {
-    await set(AUDIO_KEY, file);
+    await set(audioKey(sceneId), file);
   } else {
-    await del(AUDIO_KEY);
+    await del(audioKey(sceneId));
   }
 }

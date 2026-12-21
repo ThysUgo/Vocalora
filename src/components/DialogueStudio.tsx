@@ -1,16 +1,29 @@
-import { useEffect, useState } from 'react';
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Flag,
+  Music,
   RotateCcw,
+  SlidersHorizontal,
+  Sun,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { useTTS } from '../hooks/useTTS';
+import { useWakeLock } from '../hooks/useWakeLock';
 import { getCueText, maskLine } from '../utils/textMasker';
 import type { MaskLevel, ScriptLine } from '../types/script';
+import type { SongBookmark } from '../utils/storage';
 import { PboPlayer } from './PboPlayer';
 import { YouTubePlayer } from './YouTubePlayer';
 
@@ -21,7 +34,12 @@ interface DialogueStudioProps {
   onRemoveAudio: () => void;
   youtubeVideoId: string | null;
   onRemoveYoutube: () => void;
+  bookmarks: SongBookmark[];
+  onAddBookmark: (bookmark: Omit<SongBookmark, 'id'>) => void;
+  onDeleteBookmark: (id: string) => void;
   onToggleDifficult: (lineId: number) => void;
+  onSetLineTime: (lineId: number, startTime: number | undefined) => void;
+  onClearLineTimes: () => void;
   onBack: () => void;
 }
 
@@ -31,6 +49,14 @@ const MASK_OPTIONS: { value: MaskLevel; label: string }[] = [
   { value: 'initials', label: 'Initiales' },
   { value: 'full', label: 'Masqué' },
 ];
+const TTS_SPEED_OPTIONS = [0.8, 0.9, 1, 1.1, 1.2];
+const UPCOMING_LEAD_SECONDS = 3;
+function formatTimestamp(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
 
 export function DialogueStudio({
   lines,
@@ -39,16 +65,114 @@ export function DialogueStudio({
   onRemoveAudio,
   youtubeVideoId,
   onRemoveYoutube,
+  bookmarks,
+  onAddBookmark,
+  onDeleteBookmark,
   onToggleDifficult,
+  onSetLineTime,
+  onClearLineTimes,
   onBack,
 }: DialogueStudioProps) {
-  const [maskLevel, setMaskLevel] = useState<MaskLevel>('half');
+  const [maskLevel, setMaskLevel] = useState<MaskLevel>(() =>
+    audioFile !== null || youtubeVideoId !== null ? 'none' : 'half',
+  );
   const [cueMode, setCueMode] = useState(false);
   const [difficultOnly, setDifficultOnly] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [ttsEnabled, setTtsEnabled] = useState(false);
-  const { isSupported: ttsSupported, isSpeaking, speak, stop } = useTTS();
+  const {
+    isSupported: ttsSupported,
+    isSpeaking,
+    voices,
+    speak,
+    stop,
+  } = useTTS();
+  const [showTtsSettings, setShowTtsSettings] = useState(false);
+  const [ttsRate, setTtsRate] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('singora-tts-rate'));
+      return saved >= 0.8 && saved <= 1.2 ? saved : 1;
+    } catch {
+      return 1;
+    }
+  });
+  const [charVoices, setCharVoices] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem('singora-tts-voices');
+      return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const handleTtsRateChange = (rate: number) => {
+    setTtsRate(rate);
+    try {
+      localStorage.setItem('singora-tts-rate', String(rate));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleCharVoiceChange = (character: string, voiceURI: string) => {
+    setCharVoices((prev) => {
+      const next = { ...prev };
+      if (voiceURI) {
+        next[character] = voiceURI;
+      } else {
+        delete next[character];
+      }
+      try {
+        localStorage.setItem('singora-tts-voices', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+  const [fontScale, setFontScale] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('singora-font-scale'));
+      return saved >= 0.8 && saved <= 1.8 ? saved : 1;
+    } catch {
+      return 1;
+    }
+  });
+
+  const changeFontScale = (delta: number) => {
+    setFontScale((prev) => {
+      const next = Math.round(Math.min(1.8, Math.max(0.8, prev + delta)) * 100) / 100;
+      try {
+        localStorage.setItem('singora-font-scale', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+  const [keepAwake, setKeepAwake] = useState(true);
+  const { isSupported: wakeLockSupported, isActive: wakeLockActive } =
+    useWakeLock(keepAwake);
+  const [audioTime, setAudioTime] = useState(0);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const [syncMode, setSyncMode] = useState(false);
+  const [karaokeFollow, setKaraokeFollow] = useState(true);
+  const [seekRequest, setSeekRequest] = useState<{
+    time: number;
+    id: number;
+  } | null>(null);
+  const seekIdRef = useRef(0);
+
+  const handleAudioTimeUpdate = useCallback((time: number, playing: boolean) => {
+    setAudioTime(time);
+    setAudioPlaying(playing);
+  }, []);
+
+  const handleSeekAudio = (time: number) => {
+    seekIdRef.current += 1;
+    setSeekRequest({ time, id: seekIdRef.current });
+  };
 
   const visibleLines = difficultOnly ? lines.filter((l) => l.isDifficult) : lines;
   const safeIndex = Math.min(activeIndex, Math.max(0, visibleLines.length - 1));
@@ -58,9 +182,104 @@ export function DialogueStudio({
     ? userRoles.includes(currentLine.character)
     : false;
   const hasMusic = audioFile !== null || youtubeVideoId !== null;
+  const syncedCount = lines.filter((l) => l.startTime !== undefined).length;
+
+  const handleStampLine = useCallback(
+    (lineId: number, index: number) => {
+      const stamped = Math.round(audioTime * 10) / 10;
+      onSetLineTime(lineId, stamped);
+      setActiveIndex(
+        Math.min(index + 1, Math.max(0, visibleLines.length - 1)),
+      );
+    },
+    [audioTime, onSetLineTime, visibleLines.length],
+  );
+
+  const handleStampCurrentLine = useCallback(() => {
+    if (!currentLine) return;
+    handleStampLine(currentLine.id, safeIndex);
+  }, [currentLine, safeIndex, handleStampLine]);
+  let upcomingCue: {
+    lineId: number;
+    remaining: number;
+    progress: number;
+  } | null = null;
+
+  if (hasMusic && karaokeFollow && !syncMode && audioPlaying) {
+    let nextLine: ScriptLine | null = null;
+    let nextTime = Number.POSITIVE_INFINITY;
+    for (const line of visibleLines) {
+      const t = line.startTime;
+      if (t !== undefined && t > audioTime + 0.1 && t < nextTime) {
+        nextTime = t;
+        nextLine = line;
+      }
+    }
+    if (nextLine) {
+      const remaining = nextTime - audioTime;
+      if (remaining <= UPCOMING_LEAD_SECONDS) {
+        upcomingCue = {
+          lineId: nextLine.id,
+          remaining,
+          progress: Math.min(
+            1,
+            Math.max(0, 1 - remaining / UPCOMING_LEAD_SECONDS),
+          ),
+        };
+      }
+    }
+  }
+  const currentVoiceURI = currentLine
+    ? charVoices[currentLine.character]
+    : undefined;
+
+  const partnerCharacters = Array.from(
+    new Set(
+      lines
+        .map((l) => l.character)
+        .filter((char) => !userRoles.includes(char)),
+    ),
+  );
+
+  let replayTargetLine: ScriptLine | undefined;
+  if (currentLine && !isCurrentUser) {
+    replayTargetLine = currentLine;
+  } else {
+    for (let i = safeIndex - 1; i >= 0; i--) {
+      if (!userRoles.includes(visibleLines[i].character)) {
+        replayTargetLine = visibleLines[i];
+        break;
+      }
+    }
+  }
+
+  const handleReplayLine = (line: ScriptLine) => {
+    const spokenText = cueMode
+      ? getCueText(line.text).replace(/^…\s*/, '')
+      : line.text;
+    speak(spokenText, line.character, undefined, {
+      rate: ttsRate,
+      voiceURI: charVoices[line.character],
+    });
+  };
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT'
+      ) {
+        return;
+      }
+
+      if (syncMode && hasMusic && e.key === 'Enter') {
+        e.preventDefault();
+        handleStampCurrentLine();
+        return;
+      }
+
       const isNextKey =
         e.key === 'ArrowDown' ||
         e.key === 'ArrowRight' ||
@@ -79,8 +298,33 @@ export function DialogueStudio({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [visibleLines.length, hasMusic]);
+  }, [visibleLines.length, hasMusic, syncMode, handleStampCurrentLine]);
 
+  useEffect(() => {
+    if (!hasMusic || !karaokeFollow || syncMode || !audioPlaying) return;
+
+    let matchedIndex = -1;
+    let bestTime = -1;
+    for (let i = 0; i < visibleLines.length; i++) {
+      const t = visibleLines[i].startTime;
+      if (t !== undefined && t <= audioTime + 0.1 && t >= bestTime) {
+        bestTime = t;
+        matchedIndex = i;
+      }
+    }
+
+    if (matchedIndex !== -1 && matchedIndex !== safeIndex) {
+      setActiveIndex(matchedIndex);
+    }
+  }, [
+    hasMusic,
+    karaokeFollow,
+    syncMode,
+    audioPlaying,
+    audioTime,
+    visibleLines,
+    safeIndex,
+  ]);
   useEffect(() => {
     const current = visibleLines[safeIndex];
     if (!current) return;
@@ -103,11 +347,16 @@ export function DialogueStudio({
       ? getCueText(currentLine.text).replace(/^…\s*/, '')
       : currentLine.text;
 
-    speak(spokenText, currentLine.character, () => {
-      setActiveIndex((prev) =>
-        prev < visibleLines.length - 1 ? prev + 1 : prev,
-      );
-    });
+    speak(
+      spokenText,
+      currentLine.character,
+      () => {
+        setActiveIndex((prev) =>
+          prev < visibleLines.length - 1 ? prev + 1 : prev,
+        );
+      },
+      { rate: ttsRate, voiceURI: currentVoiceURI },
+    );
 
     return () => stop();
   }, [
@@ -118,6 +367,8 @@ export function DialogueStudio({
     isCurrentUser,
     cueMode,
     visibleLines.length,
+    ttsRate,
+    currentVoiceURI,
     speak,
     stop,
   ]);
@@ -166,6 +417,26 @@ export function DialogueStudio({
                 : 'Partenaire vocal'}
             </button>
           )}
+          {ttsSupported && replayTargetLine && (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => handleReplayLine(replayTargetLine)}
+              title="Réécouter la réplique du partenaire"
+            >
+              <RotateCcw size={16} /> Réécouter
+            </button>
+          )}
+          {ttsSupported && (
+            <button
+              type="button"
+              className={`btn ${showTtsSettings ? 'btn-active' : 'btn-ghost'}`}
+              onClick={() => setShowTtsSettings((prev) => !prev)}
+              title="Vitesse et voix du partenaire"
+            >
+              <SlidersHorizontal size={16} /> Voix
+            </button>
+          )}
           <button
             type="button"
             className={`btn ${cueMode ? 'btn-active' : 'btn-ghost'}`}
@@ -196,22 +467,189 @@ export function DialogueStudio({
               <RotateCcw size={16} /> Remasquer
             </button>
           )}
+          <div className="segmented font-size-group" title="Taille du texte">
+            <button
+              type="button"
+              className="seg-btn"
+              onClick={() => changeFontScale(-0.15)}
+              disabled={fontScale <= 0.8}
+            >
+              A-
+            </button>
+            <button
+              type="button"
+              className="seg-btn"
+              onClick={() => changeFontScale(1 - fontScale)}
+              title="Réinitialiser la taille"
+            >
+              {Math.round(fontScale * 100)}%
+            </button>
+            <button
+              type="button"
+              className="seg-btn"
+              onClick={() => changeFontScale(0.15)}
+              disabled={fontScale >= 1.8}
+            >
+              A+
+            </button>
+          </div>
+          {wakeLockSupported && (
+            <button
+              type="button"
+              className={`btn ${keepAwake && wakeLockActive ? 'btn-active' : 'btn-ghost'}`}
+              onClick={() => setKeepAwake((prev) => !prev)}
+              title="Empêcher la mise en veille de l'écran pendant la répétition"
+            >
+              <Sun size={16} /> {keepAwake ? 'Écran actif' : 'Veille auto'}
+            </button>
+          )}
+          {hasMusic && lines.length > 0 && (
+            <>
+              <button
+                type="button"
+                className={`btn ${karaokeFollow && syncedCount > 0 ? 'btn-active' : 'btn-ghost'}`}
+                disabled={syncedCount === 0}
+                onClick={() => setKaraokeFollow((prev) => !prev)}
+                title="Défilement automatique des paroles avec la musique"
+              >
+                <Music size={16} /> Karaoké
+              </button>
+              <button
+                type="button"
+                className={`btn ${syncMode ? 'btn-active' : 'btn-ghost'}`}
+                onClick={() => setSyncMode((prev) => !prev)}
+                title="Synchroniser chaque ligne avec la piste audio"
+              >
+                <Clock size={16} /> Synchroniser ({syncedCount}/{lines.length})
+              </button>
+            </>
+          )}
         </div>
       </header>
+      {ttsSupported && showTtsSettings && (
+        <div className="pbo-wrapper">
+          <section className="tts-settings-bar">
+            <div className="tts-settings-row">
+              <span className="muted">Vitesse vocale :</span>
+              <div className="segmented">
+                {TTS_SPEED_OPTIONS.map((rate) => (
+                  <button
+                    key={rate}
+                    type="button"
+                    className={`seg-btn ${ttsRate === rate ? 'active' : ''}`}
+                    onClick={() => handleTtsRateChange(rate)}
+                  >
+                    {rate === 1 ? '1.0x' : `${rate}x`}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {partnerCharacters.length > 0 && (
+              <div className="tts-voices-grid">
+                {partnerCharacters.map((char) => (
+                  <label key={char} className="tts-voice-row">
+                    <span className="char-badge partner">{char}</span>
+                    <select
+                      className="voice-select"
+                      value={charVoices[char] ?? ''}
+                      onChange={(e) =>
+                        handleCharVoiceChange(char, e.target.value)
+                      }
+                    >
+                      <option value="">Automatique</option>
+                      {voices.map((v) => (
+                        <option key={v.voiceURI} value={v.voiceURI}>
+                          {v.name} ({v.lang})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
       
 
       {audioFile && (
         <div className="pbo-wrapper">
-          <PboPlayer audioFile={audioFile} onRemove={onRemoveAudio} />
+          <PboPlayer
+            audioFile={audioFile}
+            onRemove={onRemoveAudio}
+            bookmarks={bookmarks}
+            onAddBookmark={onAddBookmark}
+            onDeleteBookmark={onDeleteBookmark}
+            onTimeUpdate={handleAudioTimeUpdate}
+            seekRequest={seekRequest}
+          />
         </div>
       )}
       {!audioFile && youtubeVideoId && (
         <div className="pbo-wrapper">
-          <YouTubePlayer videoId={youtubeVideoId} onRemove={onRemoveYoutube} />
+          <YouTubePlayer
+            videoId={youtubeVideoId}
+            onRemove={onRemoveYoutube}
+            bookmarks={bookmarks}
+            onAddBookmark={onAddBookmark}
+            onDeleteBookmark={onDeleteBookmark}
+            onTimeUpdate={handleAudioTimeUpdate}
+            seekRequest={seekRequest}
+          />
+        </div>
+      )}
+      {hasMusic && syncMode && visibleLines.length > 0 && (
+        <div className="pbo-wrapper">
+          <section className="sync-bar">
+            <div className="sync-info">
+              <strong>Mode Tap-to-Sync</strong>
+              <span className="muted">
+                Lancez la musique (Espace), puis tapez <strong>Entrée</strong> au
+                début de chaque ligne — {formatTimestamp(audioTime)}
+              </span>
+            </div>
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleStampCurrentLine}
+              >
+                <Clock size={16} /> Marquer ligne {safeIndex + 1} (Entrée)
+              </button>
+              {syncedCount > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        'Effacer tous les repères de synchronisation des paroles ?',
+                      )
+                    ) {
+                      onClearLineTimes();
+                    }
+                  }}
+                >
+                  Tout effacer
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setSyncMode(false)}
+              >
+                Terminer
+              </button>
+            </div>
+          </section>
         </div>
       )}
 
-      <main className="script-flow">
+      <main
+        className="script-flow"
+        style={{ '--script-scale': fontScale } as CSSProperties}
+      >
         {visibleLines.length === 0 ? (
           <p className="muted center">
             {lines.length === 0
@@ -222,6 +660,11 @@ export function DialogueStudio({
           visibleLines.map((line, index) => {
             const isUser = userRoles.includes(line.character);
             const isActive = index === safeIndex;
+            const isUpcoming = upcomingCue?.lineId === line.id;
+            const upcomingSeconds =
+              isUpcoming && upcomingCue
+                ? Math.max(1, Math.ceil(upcomingCue.remaining))
+                : null;
 
             return (
               <article
@@ -229,25 +672,96 @@ export function DialogueStudio({
                 id={`line-${line.id}`}
                 className={`line-card ${isUser ? 'is-user' : 'is-partner'} ${
                   isActive ? 'is-active' : ''
-                }`}
+                } ${isUpcoming ? 'is-upcoming' : ''}`}
                 onClick={() => setActiveIndex(index)}
               >
+                {isUpcoming && upcomingCue && (
+                  <div className="upcoming-progress-track" aria-hidden="true">
+                    <div
+                      className="upcoming-progress-fill"
+                      style={{ width: `${upcomingCue.progress * 100}%` }}
+                    />
+                  </div>
+                )}
                 <div className="line-header">
                   <span className={`char-badge ${isUser ? 'user' : 'partner'}`}>
                     {line.character} {isUser ? '• VOUS' : ''}
                   </span>
+                  {isUpcoming && upcomingSeconds !== null && (
+                      <span className="upcoming-badge">
+                        Dans {upcomingSeconds} s
+                      </span>
+                    )}
+                  <div className="line-actions">
+                    {hasMusic && syncMode && (
+                      <button
+                        type="button"
+                        className={`line-sync-btn ${isActive ? 'is-current' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleStampLine(line.id, index);
+                        }}
+                        title="Synchroniser cette ligne au moment actuel de la musique"
+                      >
+                        <Clock size={16} />
+                        {line.startTime !== undefined ? 'Recaler' : 'Marquer'}
+                      </button>
+                    )}
+                    {hasMusic && line.startTime !== undefined && (
+                      <span className="line-time-group">
+                        <button
+                          type="button"
+                          className="line-time-badge"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveIndex(index);
+                            handleSeekAudio(line.startTime!);
+                          }}
+                          title="Aller à ce moment dans la musique"
+                        >
+                          <Clock size={16} /> {formatTimestamp(line.startTime)}
+                        </button>
+                        {syncMode && (
+                          <button
+                            type="button"
+                            className="line-time-clear"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSetLineTime(line.id, undefined);
+                            }}
+                            title="Retirer le temps de cette ligne"
+                          >
+                            <X size={16} />
+                          </button>
+                        )}
+                      </span>
+                    )}
+                    {ttsSupported && !isUser && (
+                      <button
+                        type="button"
+                        className="flag-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleReplayLine(line);
+                        }}
+                        title="Écouter cette réplique"
+                      >
+                        <Volume2 size={16} />
+                      </button>
+                    )}
 
-                  <button
-                    type="button"
-                    className={`flag-btn ${line.isDifficult ? 'flagged' : ''}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleDifficult(line.id);
-                    }}
-                    title="Marquer comme passage difficile"
-                  >
-                    <Flag size={16} />
-                  </button>
+                    <button
+                      type="button"
+                      className={`flag-btn ${line.isDifficult ? 'flagged' : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleDifficult(line.id);
+                      }}
+                      title="Marquer comme passage difficile"
+                    >
+                      <Flag size={16} />
+                    </button>
+                  </div>
                 </div>
 
                 {line.stageDirection && (

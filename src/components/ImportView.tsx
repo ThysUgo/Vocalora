@@ -1,6 +1,7 @@
-import { type ChangeEvent, useMemo } from 'react';
-import { Music, Upload, X } from 'lucide-react';
+import { type ChangeEvent, useMemo, useState } from 'react';
+import { FileText, Music, Upload, X } from 'lucide-react';
 import { parseScript } from '../utils/scriptParser';
+import { extractScriptFromPdf } from '../utils/pdfImport';
 import type { ScriptLine } from '../types/script';
 import { extractYouTubeId } from './YouTubePlayer';
 
@@ -48,6 +49,43 @@ export function ImportView({
     if (file) onAudioFileChange(file);
     e.target.value = '';
   };
+  const [isImportingPdf, setIsImportingPdf] = useState(false);
+  const [pdfStatus, setPdfStatus] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+
+  const handlePdfChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    e.target.value = '';
+    if (!file) return;
+
+    if (
+      rawText.trim() !== '' &&
+      !window.confirm('Remplacer le texte actuel par le contenu du PDF ?')
+    ) {
+      return;
+    }
+
+    setIsImportingPdf(true);
+    setPdfError(null);
+    setPdfStatus(null);
+
+    try {
+      const result = await extractScriptFromPdf(file);
+      onRawTextChange(result.text);
+      const pageLabel = result.pageCount > 1 ? 'pages' : 'page';
+      setPdfStatus(
+        `PDF importé : ${file.name} (${result.pageCount} ${pageLabel})`,
+      );
+    } catch (err) {
+      setPdfError(
+        err instanceof Error
+          ? err.message
+          : 'Impossible de lire ce fichier PDF.',
+      );
+    } finally {
+      setIsImportingPdf(false);
+    }
+  };
 
   return (
     <div className="container">
@@ -63,13 +101,30 @@ export function ImportView({
           <label htmlFor="script-input" className="label">
             Texte de la scène
           </label>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => onRawTextChange('')}
-          >
-            Effacer
-          </button>
+          <div className="btn-row">
+            <label className="btn btn-ghost file-btn">
+              <FileText size={16} />
+              {isImportingPdf ? 'Lecture du PDF…' : 'Importer PDF'}
+              <input
+                type="file"
+                accept="application/pdf,.pdf"
+                onChange={handlePdfChange}
+                disabled={isImportingPdf}
+                hidden
+              />
+            </label>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                onRawTextChange('');
+                setPdfStatus(null);
+                setPdfError(null);
+              }}
+            >
+              Effacer
+            </button>
+          </div>
         </div>
 
         <textarea
@@ -80,6 +135,8 @@ export function ImportView({
           onChange={(e) => onRawTextChange(e.target.value)}
           placeholder="CLAIRE : Bonjour ! (elle sourit)&#10;JULIEN : Bonjour Claire."
         />
+        {pdfError && <p className="yt-error">{pdfError}</p>}
+        {pdfStatus && <p className="yt-ready">{pdfStatus}</p>}
       </section>
 
       <section className="card">

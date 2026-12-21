@@ -6,4 +6,5 @@ export interface ScriptLine {
   text: string;
   stageDirection?: string;
   isDifficult: boolean;
+  startTime?: number;
 }

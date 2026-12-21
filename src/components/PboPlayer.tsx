@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import WaveSurfer from 'wavesurfer.js';
-import { Pause, Play, Repeat, SkipBack, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Pause, Play, Repeat, SkipBack, X } from 'lucide-react';
+import { SongBookmarks } from './SongBookmarks.tsx';
+import type { SongBookmark } from '../utils/storage';
 
 interface PboPlayerProps {
   audioFile: File;
   onRemove?: () => void;
+  bookmarks: SongBookmark[];
+  onAddBookmark: (bookmark: Omit<SongBookmark, 'id'>) => void;
+  onDeleteBookmark: (id: string) => void;
+  onTimeUpdate?: (time: number, isPlaying: boolean) => void;
+  seekRequest?: { time: number; id: number } | null;
 }
 
 const SPEED_OPTIONS = [0.6, 0.75, 0.85, 1, 1.15];
@@ -16,7 +23,15 @@ function formatTime(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-export function PboPlayer({ audioFile, onRemove }: PboPlayerProps) {
+export function PboPlayer({
+  audioFile,
+  onRemove,
+  bookmarks,
+  onAddBookmark,
+  onDeleteBookmark,
+  onTimeUpdate,
+  seekRequest,
+}: PboPlayerProps) {
   const waveformRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WaveSurfer | null>(null);
 
@@ -29,16 +44,36 @@ export function PboPlayer({ audioFile, onRemove }: PboPlayerProps) {
   const [loopA, setLoopA] = useState<number | null>(null);
   const [loopB, setLoopB] = useState<number | null>(null);
   const [loopEnabled, setLoopEnabled] = useState(false);
+  const [isCompact, setIsCompact] = useState(false);
 
   const loopARef = useRef<number | null>(null);
   const loopBRef = useRef<number | null>(null);
   const loopEnabledRef = useRef(false);
+  const lastSeekIdRef = useRef(0);
 
   useEffect(() => {
     loopARef.current = loopA;
     loopBRef.current = loopB;
     loopEnabledRef.current = loopEnabled;
   }, [loopA, loopB, loopEnabled]);
+  useEffect(() => {
+    onTimeUpdate?.(currentTime, isPlaying);
+  }, [currentTime, isPlaying, onTimeUpdate]);
+
+  useEffect(() => {
+    if (
+      !seekRequest ||
+      seekRequest.id === lastSeekIdRef.current ||
+      !isReady ||
+      !wsRef.current
+    ) {
+      return;
+    }
+    lastSeekIdRef.current = seekRequest.id;
+    const target = Math.max(0, Math.min(duration, seekRequest.time));
+    wsRef.current.setTime(target);
+    setCurrentTime(target);
+  }, [seekRequest, isReady, duration]);
 
   useEffect(() => {
     if (!waveformRef.current) return;
@@ -165,6 +200,22 @@ export function PboPlayer({ audioFile, onRemove }: PboPlayerProps) {
     );
     ws.setTime(next);
   };
+  const handleJumpToBookmark = (bookmark: SongBookmark) => {
+    const ws = wsRef.current;
+    if (!ws || !isReady) return;
+
+    if (bookmark.end !== undefined && bookmark.end > bookmark.start) {
+      setLoopA(bookmark.start);
+      setLoopB(bookmark.end);
+      setLoopEnabled(true);
+    } else {
+      setLoopEnabled(false);
+    }
+
+    const target = Math.max(0, Math.min(duration, bookmark.start));
+    ws.setTime(target);
+    setCurrentTime(target);
+  };
 
   const hasValidLoop = loopA !== null && loopB !== null && loopB > loopA;
   const loopLeftPercent =
@@ -177,12 +228,20 @@ export function PboPlayer({ audioFile, onRemove }: PboPlayerProps) {
       : 0;
 
   return (
-    <section className="pbo-dock">
+    <section className={`pbo-dock ${isCompact ? 'is-compact' : ''}`}>
       <div className="pbo-header">
         <span className="pbo-title">{audioFile.name}</span>
         <span className="pbo-time">
           {formatTime(currentTime)} / {formatTime(duration)}
         </span>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => setIsCompact((prev) => !prev)}
+          title={isCompact ? 'Afficher la forme d’onde' : 'Mode compact'}
+        >
+          {isCompact ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+        </button>
         {onRemove && (
           <button
             type="button"
@@ -195,7 +254,7 @@ export function PboPlayer({ audioFile, onRemove }: PboPlayerProps) {
         )}
       </div>
 
-      <div className="waveform-wrap">
+      <div className={`waveform-wrap ${isCompact ? 'is-collapsed' : ''}`}>
         <div ref={waveformRef} className="waveform-box" />
         {hasValidLoop && (
           <div className="loop-track">
@@ -298,6 +357,16 @@ export function PboPlayer({ audioFile, onRemove }: PboPlayerProps) {
           ))}
         </div>
       </div>
+      <SongBookmarks
+        bookmarks={bookmarks}
+        isReady={isReady}
+        currentTime={currentTime}
+        loopA={loopA}
+        loopB={loopB}
+        onJumpTo={handleJumpToBookmark}
+        onAddBookmark={onAddBookmark}
+        onDeleteBookmark={onDeleteBookmark}
+      />
     </section>
   );
 }

@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pause, Play, Repeat, SkipBack, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Pause, Play, Repeat, SkipBack, X } from 'lucide-react';
+import { SongBookmarks } from './SongBookmarks.tsx';
+import type { SongBookmark } from '../utils/storage';
 
 interface YouTubePlayerProps {
   videoId: string;
   onRemove?: () => void;
+  bookmarks: SongBookmark[];
+  onAddBookmark: (bookmark: Omit<SongBookmark, 'id'>) => void;
+  onDeleteBookmark: (id: string) => void;
+  onTimeUpdate?: (time: number, isPlaying: boolean) => void;
+  seekRequest?: { time: number; id: number } | null;
 }
 
 interface YTPlayerInstance {
@@ -28,6 +35,7 @@ interface YTNamespace {
       events?: {
         onReady?: (event: { target: YTPlayerInstance }) => void;
         onStateChange?: (event: { data: number; target: YTPlayerInstance }) => void;
+        onError?: (event: { data: number }) => void;
       };
     },
   ) => YTPlayerInstance;
@@ -113,8 +121,25 @@ function formatTime(seconds: number): string {
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
+function getYouTubeErrorMessage(code: number): string {
+  if (code === 101 || code === 150 || code === 153) {
+    return "YouTube bloque la lecture intégrée de ce clip officiel. Essayez une version karaoké/instrumentale ou importez un MP3.";
+  }
+  if (code === 100) {
+    return "Vidéo introuvable ou privée sur YouTube.";
+  }
+  return `Lecture YouTube interrompue (code ${code}). Essayez une autre vidéo ou un fichier MP3.`;
+}
 
-export function YouTubePlayer({ videoId, onRemove }: YouTubePlayerProps) {
+export function YouTubePlayer({
+  videoId,
+  onRemove,
+  bookmarks,
+  onAddBookmark,
+  onDeleteBookmark,
+  onTimeUpdate,
+  seekRequest,
+}: YouTubePlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
 
@@ -127,16 +152,38 @@ export function YouTubePlayer({ videoId, onRemove }: YouTubePlayerProps) {
   const [loopA, setLoopA] = useState<number | null>(null);
   const [loopB, setLoopB] = useState<number | null>(null);
   const [loopEnabled, setLoopEnabled] = useState(false);
+  const [isCompact, setIsCompact] = useState(false);
+  const [ytError, setYtError] = useState<string | null>(null);
 
   const loopARef = useRef<number | null>(null);
   const loopBRef = useRef<number | null>(null);
   const loopEnabledRef = useRef(false);
+  const lastSeekIdRef = useRef(0);
 
   useEffect(() => {
     loopARef.current = loopA;
     loopBRef.current = loopB;
     loopEnabledRef.current = loopEnabled;
   }, [loopA, loopB, loopEnabled]);
+  useEffect(() => {
+    onTimeUpdate?.(currentTime, isPlaying);
+  }, [currentTime, isPlaying, onTimeUpdate]);
+
+  useEffect(() => {
+    if (
+      !seekRequest ||
+      seekRequest.id === lastSeekIdRef.current ||
+      !isReady ||
+      !playerRef.current
+    ) {
+      return;
+    }
+    lastSeekIdRef.current = seekRequest.id;
+    const maxTime = duration > 0 ? duration : Number.MAX_SAFE_INTEGER;
+    const target = Math.max(0, Math.min(maxTime, seekRequest.time));
+    playerRef.current.seekTo(target, true);
+    setCurrentTime(target);
+  }, [seekRequest, isReady, duration]);
 
   useEffect(() => {
     let cancelled = false;
@@ -148,6 +195,7 @@ export function YouTubePlayer({ videoId, onRemove }: YouTubePlayerProps) {
     setLoopA(null);
     setLoopB(null);
     setLoopEnabled(false);
+    setYtError(null);
 
     loadYouTubeApi().then((YT) => {
       if (cancelled || !containerRef.current) return;
@@ -164,6 +212,8 @@ export function YouTubePlayer({ videoId, onRemove }: YouTubePlayerProps) {
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
+          enablejsapi: 1,
+          origin: window.location.origin,
         },
         events: {
           onReady: (event) => {
@@ -175,6 +225,7 @@ export function YouTubePlayer({ videoId, onRemove }: YouTubePlayerProps) {
             if (cancelled) return;
             if (event.data === 1) {
               setIsPlaying(true);
+              setYtError(null);
               const dur = event.target.getDuration();
               if (dur > 0) setDuration(dur);
             } else if (event.data === 2) {
@@ -189,6 +240,11 @@ export function YouTubePlayer({ videoId, onRemove }: YouTubePlayerProps) {
                 setIsPlaying(false);
               }
             }
+          },
+          onError: (event) => {
+            if (cancelled) return;
+            setIsPlaying(false);
+            setYtError(getYouTubeErrorMessage(event.data));
           },
         },
       });
@@ -316,6 +372,21 @@ export function YouTubePlayer({ videoId, onRemove }: YouTubePlayerProps) {
     player.seekTo(next, true);
     setCurrentTime(next);
   };
+  const handleJumpToBookmark = (bookmark: SongBookmark) => {
+    const player = playerRef.current;
+    if (!player || !isReady) return;
+
+    if (bookmark.end !== undefined && bookmark.end > bookmark.start) {
+      setLoopA(bookmark.start);
+      setLoopB(bookmark.end);
+      setLoopEnabled(true);
+    } else {
+      setLoopEnabled(false);
+    }
+
+    player.seekTo(bookmark.start, true);
+    setCurrentTime(bookmark.start);
+  };
 
   const hasValidLoop = loopA !== null && loopB !== null && loopB > loopA;
   const loopLeftPercent =
@@ -328,12 +399,20 @@ export function YouTubePlayer({ videoId, onRemove }: YouTubePlayerProps) {
       : 0;
 
   return (
-    <section className="pbo-dock">
+    <section className={`pbo-dock ${isCompact ? 'is-compact' : ''}`}>
       <div className="pbo-header">
         <span className="pbo-title">PBO YouTube</span>
         <span className="pbo-time">
           {formatTime(currentTime)} / {formatTime(duration)}
         </span>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => setIsCompact((prev) => !prev)}
+          title={isCompact ? 'Afficher la vidéo' : 'Mode compact'}
+        >
+          {isCompact ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+        </button>
         {onRemove && (
           <button
             type="button"
@@ -346,9 +425,10 @@ export function YouTubePlayer({ videoId, onRemove }: YouTubePlayerProps) {
         )}
       </div>
 
-      <div className="yt-frame-wrap">
+      <div className={`yt-frame-wrap ${isCompact ? 'is-collapsed' : ''}`}>
         <div ref={containerRef} />
       </div>
+      {ytError && <p className="yt-error">{ytError}</p>}
 
       {hasValidLoop && (
         <div className="loop-track">
@@ -450,6 +530,16 @@ export function YouTubePlayer({ videoId, onRemove }: YouTubePlayerProps) {
           ))}
         </div>
       </div>
+      <SongBookmarks
+        bookmarks={bookmarks}
+        isReady={isReady}
+        currentTime={currentTime}
+        loopA={loopA}
+        loopB={loopB}
+        onJumpTo={handleJumpToBookmark}
+        onAddBookmark={onAddBookmark}
+        onDeleteBookmark={onDeleteBookmark}
+      />
     </section>
   );
 }
