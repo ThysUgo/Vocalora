@@ -59,6 +59,13 @@ export function App() {
     scenes.find((s) => s.id === activeSceneId) ?? scenes[0] ?? INITIAL_SCENE;
 
   useEffect(() => {
+    // Demande au navigateur de ne pas effacer les scènes, audios et repères en cas de manque de place
+    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+      navigator.storage.persist().catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     loadLibrary()
       .then((data) => {

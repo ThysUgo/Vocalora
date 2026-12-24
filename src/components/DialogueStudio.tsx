@@ -19,6 +19,7 @@ import {
   Music,
   RotateCcw,
   SlidersHorizontal,
+  Square,
   Sun,
   Tag,
   Trash2,
@@ -209,11 +210,19 @@ export function DialogueStudio({
     id: number;
   } | null>(null);
   const seekIdRef = useRef(0);
+  const [pauseRequest, setPauseRequest] = useState(0);
 
   const handleAudioTimeUpdate = useCallback((time: number, playing: boolean) => {
     setAudioTime(time);
     setAudioPlaying(playing);
   }, []);
+
+  // Bouton Stop : coupe la voix du partenaire et met la musique en pause
+  const handleStopAll = () => {
+    stop();
+    setPauseRequest((prev) => prev + 1);
+  };
+  const canStop = audioPlaying || isSpeaking;
 
   const handleSeekAudio = (time: number) => {
     seekIdRef.current += 1;
@@ -749,6 +758,7 @@ export function DialogueStudio({
             onDeleteBookmark={onDeleteBookmark}
             onTimeUpdate={handleAudioTimeUpdate}
             seekRequest={seekRequest}
+            pauseRequest={pauseRequest}
           />
         </div>
       )}
@@ -763,6 +773,7 @@ export function DialogueStudio({
             onDeleteBookmark={onDeleteBookmark}
             onTimeUpdate={handleAudioTimeUpdate}
             seekRequest={seekRequest}
+            pauseRequest={pauseRequest}
           />
         </div>
       )}
@@ -1110,26 +1121,41 @@ export function DialogueStudio({
       <footer className="bottom-nav">
         <button
           type="button"
-          className="btn btn-ghost btn-large"
+          className="btn btn-ghost btn-large nav-prev"
           disabled={safeIndex === 0}
           onClick={() => setActiveIndex((prev) => Math.max(prev - 1, 0))}
+          aria-label="Réplique précédente"
         >
-          <ChevronLeft size={20} /> Précédente
+          <ChevronLeft size={20} />
+          <span className="nav-label">Précédente</span>
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-ghost btn-large nav-stop"
+          disabled={!canStop}
+          onClick={handleStopAll}
+          aria-label="Arrêter la musique et la voix"
+          title="Arrêter la musique et la voix"
+        >
+          <Square size={18} fill="currentColor" />
+          <span>Stop</span>
         </button>
 
         <span className="progress-text">
-          {visibleLines.length > 0 ? `${safeIndex + 1} /${visibleLines.length}` : '0 / 0'}
+          {visibleLines.length > 0 ? `${safeIndex + 1}/${visibleLines.length}` : '0/0'}
         </span>
 
         <button
           type="button"
-          className="btn btn-primary btn-large"
+          className="btn btn-primary btn-large nav-next"
           disabled={safeIndex >= visibleLines.length - 1}
           onClick={() =>
             setActiveIndex((prev) => Math.min(prev + 1, visibleLines.length - 1))
           }
         >
-          {hasMusic ? 'Suivante (→)' : 'Suivante (Espace)'}{' '}
+          Suivante
+          <span className="nav-hint">{hasMusic ? ' (→)' : ' (Espace)'}</span>
           <ChevronRight size={20} />
         </button>
       </footer>
