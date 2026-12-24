@@ -8,6 +8,7 @@ import {
 import {
   Activity,
   ArrowLeft,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -167,6 +168,8 @@ export function DialogueStudio({
     });
   };
   const [keepAwake, setKeepAwake] = useState(true);
+  // Menu des options : replié par défaut sur téléphone (toujours visible sur grand écran)
+  const [menuOpen, setMenuOpen] = useState(false);
   const { isSupported: wakeLockSupported, isActive: wakeLockActive } =
     useWakeLock(keepAwake);
   const [audioTime, setAudioTime] = useState(0);
@@ -405,6 +408,21 @@ export function DialogueStudio({
           <ArrowLeft size={18} /> Texte
         </button>
 
+        <button
+          type="button"
+          className="btn btn-ghost toolbar-menu-toggle"
+          onClick={() => setMenuOpen((prev) => !prev)}
+          aria-expanded={menuOpen}
+          aria-controls="toolbar-menu"
+        >
+          Options · {MASK_OPTIONS.find((opt) => opt.value === maskLevel)?.label}
+          <ChevronDown size={16} />
+        </button>
+
+        <div
+          id="toolbar-menu"
+          className={`toolbar-menu ${menuOpen ? 'is-open' : ''}`}
+        >
         <div className="segmented">
           {MASK_OPTIONS.map((opt) => (
             <button
@@ -557,6 +575,7 @@ export function DialogueStudio({
           >
             <Activity size={16} /> Justesse
           </button>
+        </div>
         </div>
       </header>
       {ttsSupported && showTtsSettings && (
