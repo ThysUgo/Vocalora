@@ -1423,3 +1423,55 @@ body {
   height: 150px;
   display: block;
 }
+/* ===== Menu des options repliable (téléphone) ===== */
+.toolbar-menu {
+  display: contents; /* grand écran : les boutons restent dans la barre, comme avant */
+}
+
+.toolbar-menu-toggle {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .toolbar-menu-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .toolbar-menu-toggle svg {
+    transition: transform 0.2s ease;
+  }
+
+  .toolbar-menu-toggle[aria-expanded='true'] svg {
+    transform: rotate(180deg);
+  }
+
+  .toolbar-menu {
+    display: none;
+    position: absolute; /* le menu se superpose au texte au lieu de le pousser */
+    top: 100%;
+    left: 0;
+    right: 0;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.75rem;
+    max-height: 70vh;
+    overflow-y: auto;
+    background: rgba(15, 23, 42, 0.98);
+    border-bottom: 1px solid var(--border);
+    box-shadow: 0 12px 24px rgba(0, 0, 0, 0.45);
+  }
+
+  .toolbar-menu.is-open {
+    display: flex;
+  }
+
+  .toolbar-menu .segmented {
+    width: 100%;
+  }
+
+  .toolbar-menu .segmented .seg-btn {
+    flex: 1;
+  }
+}
