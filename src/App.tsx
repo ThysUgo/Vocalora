@@ -17,7 +17,7 @@ import { DialogueStudio } from './components/DialogueStudio';
 import { SceneLibrary } from './components/SceneLibrary';
 import { extractYouTubeId } from './utils/youtube';
 import { exportScenesToJson, parseScenesBackup } from './utils/sceneBackup';
-import type { ScriptLine } from './types/script';
+import type { LineAnnotations, ScriptLine } from './types/script';
 
 const SAMPLE_SCRIPT = `JULIEN : Tu crois vraiment qu'on peut repartir de zéro ? (il s'approche lentement)
 CLAIRE : Je ne demande pas d'oublier, juste d'essayer.
@@ -200,15 +200,26 @@ export function App() {
         mineQueues.set(key, list);
       }
     }
+    const annotationQueues = new Map<string, LineAnnotations[]>();
+    for (const l of activeScene.lines) {
+      if (l.annotations) {
+        const key = `${l.character}::${l.text}`;
+        const list = annotationQueues.get(key) ?? [];
+        list.push(l.annotations);
+        annotationQueues.set(key, list);
+      }
+    }
     const mergedLines = parsedLines.map((line) => {
       const key = `${line.character}::${line.text}`;
       const startTime = timestampQueues.get(key)?.shift();
       const mine = mineQueues.get(key)?.shift();
+      const annotations = annotationQueues.get(key)?.shift();
       return {
         ...line,
         isDifficult: difficultKeys.has(key),
         startTime,
         ...(mine !== undefined ? { mine } : {}),
+        ...(annotations ? { annotations } : {}),
       };
     });
     const hasMusic =
@@ -251,6 +262,23 @@ export function App() {
           return rest;
         }
         return { ...line, mine };
+      }),
+    }));
+  };
+  const handleSetLineAnnotations = (
+    lineId: number,
+    annotations: LineAnnotations | undefined,
+  ) => {
+    updateActiveScene((scene) => ({
+      ...scene,
+      lines: scene.lines.map((line) => {
+        if (line.id !== lineId) return line;
+        if (annotations === undefined) {
+          const { annotations: _annotations, ...rest } = line;
+          void _annotations;
+          return rest;
+        }
+        return { ...line, annotations };
       }),
     }));
   };
@@ -423,6 +451,7 @@ export function App() {
         onDeleteRecording={handleDeleteRecording}
         onToggleDifficult={handleToggleDifficult}
         onSetLineMine={handleSetLineMine}
+        onSetLineAnnotations={handleSetLineAnnotations}
         onSetLineTime={handleSetLineTime}
         onClearLineTimes={handleClearLineTimes}
         onBack={() => setView('import')}

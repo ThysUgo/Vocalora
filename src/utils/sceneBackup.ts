@@ -1,4 +1,8 @@
-import type { ScriptLine } from '../types/script';
+import {
+  SYMBOL_IDS,
+  type LineAnnotations,
+  type ScriptLine,
+} from '../types/script';
 import {
   createSceneId,
   type SceneItem,
@@ -27,6 +31,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function sanitizeAnnotations(raw: unknown): LineAnnotations | undefined {
+  if (!isRecord(raw)) return undefined;
+  const result: LineAnnotations = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!/^\d+$/.test(key) || !Array.isArray(value)) continue;
+    const ids = SYMBOL_IDS.filter((id) => value.includes(id));
+    if (ids.length > 0) result[key] = ids;
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
 function sanitizeLine(raw: unknown, fallbackId: number): ScriptLine | null {
   if (!isRecord(raw)) return null;
   const character = typeof raw.character === 'string' ? raw.character : '';
@@ -46,6 +61,8 @@ function sanitizeLine(raw: unknown, fallbackId: number): ScriptLine | null {
   const line: ScriptLine = { id, character, text, isDifficult };
   if (startTime !== undefined) line.startTime = startTime;
   if (typeof raw.mine === 'boolean') line.mine = raw.mine;
+  const annotations = sanitizeAnnotations(raw.annotations);
+  if (annotations) line.annotations = annotations;
   return line;
 }
 

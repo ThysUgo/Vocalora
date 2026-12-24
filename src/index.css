@@ -1510,4 +1510,97 @@ body {
   border-color: #818cf8;
   color: #fff;
 }
+/* ===== Annotations : symboles colorés sous les mots ===== */
+.word-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: top;
+}
+
+.word-symbols {
+  display: inline-flex;
+  gap: 2px;
+  margin-top: 2px;
+  line-height: 0;
+}
+
+.word-select {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  padding: 0.05rem 0.1rem;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.word-select.is-selected {
+  background: rgba(250, 204, 21, 0.28);
+  outline: 2px solid #facc15;
+}
+
+.bottom-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 15;
+}
+
+.annotation-palette {
+  background: #0f172a;
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -10px 24px rgba(0, 0, 0, 0.45);
+  padding: 0.6rem 0.75rem;
+}
+
+.annotation-palette-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.annotation-palette-hint {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.annotation-palette-actions {
+  display: inline-flex;
+  gap: 0.4rem;
+}
+
+.annotation-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.symbol-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.4rem 0.1rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.66rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.symbol-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.symbol-btn.is-on {
+  border-color: var(--symbol-color);
+  background: color-mix(in srgb, var(--symbol-color) 22%, transparent);
+}
 

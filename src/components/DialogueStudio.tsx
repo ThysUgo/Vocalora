@@ -1,5 +1,6 @@
 import {
   type CSSProperties,
+  Fragment,
   useCallback,
   useEffect,
   useRef,
@@ -8,6 +9,7 @@ import {
 import {
   Activity,
   ArrowLeft,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +20,8 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Sun,
+  Tag,
+  Trash2,
   User,
   Volume2,
   VolumeX,
@@ -26,8 +30,15 @@ import {
 import { useTTS } from '../hooks/useTTS';
 import { useWakeLock } from '../hooks/useWakeLock';
 import { isMineLine } from '../utils/roles';
+import { ANNOTATION_SYMBOLS, SYMBOL_BY_ID } from '../utils/annotationSymbols';
 import { getCueText, maskLine } from '../utils/textMasker';
-import type { MaskLevel, ScriptLine } from '../types/script';
+import {
+  SYMBOL_IDS,
+  type LineAnnotations,
+  type MaskLevel,
+  type ScriptLine,
+  type SymbolId,
+} from '../types/script';
 import type { SavedRecording, SongBookmark } from '../utils/storage';
 import { PboPlayer } from './PboPlayer';
 import { PitchMonitor } from './PitchMonitor';
@@ -53,6 +64,10 @@ interface DialogueStudioProps {
   onDeleteRecording: (recordingId: string) => void;
   onToggleDifficult: (lineId: number) => void;
   onSetLineMine: (lineId: number, mine: boolean | undefined) => void;
+  onSetLineAnnotations: (
+    lineId: number,
+    annotations: LineAnnotations | undefined,
+  ) => void;
   onSetLineTime: (lineId: number, startTime: number | undefined) => void;
   onClearLineTimes: () => void;
   onBack: () => void;
@@ -89,6 +104,7 @@ export function DialogueStudio({
   onDeleteRecording,
   onToggleDifficult,
   onSetLineMine,
+  onSetLineAnnotations,
   onSetLineTime,
   onClearLineTimes,
   onBack,
@@ -174,6 +190,12 @@ export function DialogueStudio({
   const [keepAwake, setKeepAwake] = useState(true);
   // Menu des options : replié par défaut sur téléphone (toujours visible sur grand écran)
   const [menuOpen, setMenuOpen] = useState(false);
+  // Mode « Annoter » : on touche des mots puis on choisit un symbole à poser dessous
+  const [annotateMode, setAnnotateMode] = useState(false);
+  const [selection, setSelection] = useState<{
+    lineId: number;
+    words: number[];
+  } | null>(null);
   const { isSupported: wakeLockSupported, isActive: wakeLockActive } =
     useWakeLock(keepAwake);
   const [audioTime, setAudioTime] = useState(0);
@@ -270,6 +292,79 @@ export function DialogueStudio({
     const nextMine = !isMineLine(line, userRoles);
     const roleDefault = userRoles.includes(line.character);
     onSetLineMine(line.id, nextMine === roleDefault ? undefined : nextMine);
+  };
+
+  const toggleAnnotateMode = () => {
+    setAnnotateMode((prev) => !prev);
+    setSelection(null);
+    setMenuOpen(false);
+  };
+
+  const handleSelectWord = (lineId: number, lineIndex: number, word: number) => {
+    setActiveIndex(lineIndex);
+    setSelection((prev) => {
+      if (!prev || prev.lineId !== lineId) return { lineId, words: [word] };
+      const words = prev.words.includes(word)
+        ? prev.words.filter((w) => w !== word)
+        : [...prev.words, word];
+      return words.length > 0 ? { lineId, words } : null;
+    });
+  };
+
+  const selectedLine = selection
+    ? lines.find((l) => l.id === selection.lineId)
+    : undefined;
+
+  const handleApplySymbol = (symbolId: SymbolId) => {
+    if (!selection || !selectedLine) return;
+    const next: LineAnnotations = { ...(selectedLine.annotations ?? {}) };
+    const allHave = selection.words.every((w) =>
+      next[String(w)]?.includes(symbolId),
+    );
+    for (const w of selection.words) {
+      const set = new Set(next[String(w)] ?? []);
+      if (allHave) set.delete(symbolId);
+      else set.add(symbolId);
+      const ordered = SYMBOL_IDS.filter((id) => set.has(id));
+      if (ordered.length > 0) next[String(w)] = ordered;
+      else delete next[String(w)];
+    }
+    onSetLineAnnotations(
+      selectedLine.id,
+      Object.keys(next).length > 0 ? next : undefined,
+    );
+  };
+
+  const handleClearSymbols = () => {
+    if (!selection || !selectedLine?.annotations) return;
+    const next: LineAnnotations = { ...selectedLine.annotations };
+    for (const w of selection.words) delete next[String(w)];
+    onSetLineAnnotations(
+      selectedLine.id,
+      Object.keys(next).length > 0 ? next : undefined,
+    );
+  };
+
+  const renderSymbols = (line: ScriptLine, wordIndex: number) => {
+    const ids = line.annotations?.[String(wordIndex)];
+    if (!ids || ids.length === 0) return null;
+    return (
+      <span className="word-symbols">
+        {ids.map((id) => {
+          const symbol = SYMBOL_BY_ID[id];
+          const Icon = symbol.icon;
+          return (
+            <Icon
+              key={id}
+              size={18}
+              strokeWidth={2.75}
+              color={symbol.color}
+              aria-label={symbol.label}
+            />
+          );
+        })}
+      </span>
+    );
   };
 
   let replayTargetLine: ScriptLine | undefined;
@@ -580,6 +675,14 @@ export function DialogueStudio({
           </button>
           <button
             type="button"
+            className={`btn ${annotateMode ? 'btn-active' : 'btn-ghost'}`}
+            onClick={toggleAnnotateMode}
+            title="Poser des symboles colorés sous des mots (respirer, monter la voix…)"
+          >
+            <Tag size={16} /> Annoter
+          </button>
+          <button
+            type="button"
             className={`btn ${showPitch ? 'btn-active' : 'btn-ghost'}`}
             onClick={() => setShowPitch((prev) => !prev)}
             title="Vérifier la justesse de votre voix en direct"
@@ -869,35 +972,74 @@ export function DialogueStudio({
                 )}
 
                 <p className="line-text">
-                  {isUser ? (
+                  {annotateMode ? (
+                    line.text
+                      .split(/\s+/)
+                      .filter(Boolean)
+                      .map((word, wordIndex) => {
+                        const isSelected =
+                          selection?.lineId === line.id &&
+                          selection.words.includes(wordIndex);
+                        return (
+                          <Fragment key={`${line.id}-${wordIndex}`}>
+                            <span className="word-cell">
+                              <button
+                                type="button"
+                                className={`word-select ${isSelected ? 'is-selected' : ''}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSelectWord(line.id, index, wordIndex);
+                                }}
+                              >
+                                {word}
+                              </button>
+                              {renderSymbols(line, wordIndex)}
+                            </span>{' '}
+                          </Fragment>
+                        );
+                      })
+                  ) : isUser ? (
                     maskLine(line.text, maskLevel).map((token, tokenIndex) => {
                       const key = `${line.id}-${tokenIndex}`;
                       const isShown = !token.isHidden || revealed[key];
 
-                      if (!token.isHidden) {
-                        return (
-                          <span key={key} className="word">
-                            {token.display}{' '}
-                          </span>
-                        );
-                      }
-
                       return (
-                        <button
-                          key={key}
-                          type="button"
-                          className={`word-masked ${isShown ? 'revealed' : ''}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleToken(key);
-                          }}
-                        >
-                          {isShown ? token.original : token.display}
-                        </button>
+                        <Fragment key={key}>
+                          <span className="word-cell">
+                            {!token.isHidden ? (
+                              <span className="word">{token.display}</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className={`word-masked ${isShown ? 'revealed' : ''}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleToken(key);
+                                }}
+                              >
+                                {isShown ? token.original : token.display}
+                              </button>
+                            )}
+                            {renderSymbols(line, tokenIndex)}
+                          </span>
+                          {!token.isHidden && ' '}
+                        </Fragment>
                       );
                     })
+                  ) : cueMode ? (
+                    <span>{getCueText(line.text)}</span>
                   ) : (
-                    <span>{cueMode ? getCueText(line.text) : line.text}</span>
+                    line.text
+                      .split(/\s+/)
+                      .filter(Boolean)
+                      .map((word, wordIndex) => (
+                        <Fragment key={`${line.id}-${wordIndex}`}>
+                          <span className="word-cell">
+                            <span className="word">{word}</span>
+                            {renderSymbols(line, wordIndex)}
+                          </span>{' '}
+                        </Fragment>
+                      ))
                   )}
                 </p>
               </article>
@@ -906,6 +1048,65 @@ export function DialogueStudio({
         )}
       </main>
 
+      <div className="bottom-dock">
+      {annotateMode && (
+        <section className="annotation-palette" aria-label="Symboles">
+          <div className="annotation-palette-head">
+            <span className="annotation-palette-hint">
+              {selection
+                ? `${selection.words.length} mot${selection.words.length > 1 ? 's' : ''} sélectionné${selection.words.length > 1 ? 's' : ''}`
+                : 'Touchez un ou plusieurs mots du texte'}
+            </span>
+            <div className="annotation-palette-actions">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={handleClearSymbols}
+                disabled={
+                  !selection ||
+                  !selection.words.some(
+                    (w) => (selectedLine?.annotations?.[String(w)] ?? []).length > 0,
+                  )
+                }
+              >
+                <Trash2 size={16} /> Effacer
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={toggleAnnotateMode}
+              >
+                <Check size={16} /> Terminé
+              </button>
+            </div>
+          </div>
+          <div className="annotation-grid">
+            {ANNOTATION_SYMBOLS.map((symbol) => {
+              const Icon = symbol.icon;
+              const isOn =
+                !!selection &&
+                selection.words.every((w) =>
+                  selectedLine?.annotations?.[String(w)]?.includes(symbol.id),
+                );
+              return (
+                <button
+                  key={symbol.id}
+                  type="button"
+                  className={`symbol-btn ${isOn ? 'is-on' : ''}`}
+                  style={{ '--symbol-color': symbol.color } as CSSProperties}
+                  disabled={!selection}
+                  onClick={() => handleApplySymbol(symbol.id)}
+                  title={symbol.label}
+                  aria-pressed={isOn}
+                >
+                  <Icon size={22} strokeWidth={2.75} color={symbol.color} />
+                  <span>{symbol.short}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
       <footer className="bottom-nav">
         <button
           type="button"
@@ -932,6 +1133,7 @@ export function DialogueStudio({
           <ChevronRight size={20} />
         </button>
       </footer>
+      </div>
     </div>
   );
 }
