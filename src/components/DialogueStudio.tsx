@@ -18,12 +18,14 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Sun,
+  User,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { useTTS } from '../hooks/useTTS';
 import { useWakeLock } from '../hooks/useWakeLock';
+import { isMineLine } from '../utils/roles';
 import { getCueText, maskLine } from '../utils/textMasker';
 import type { MaskLevel, ScriptLine } from '../types/script';
 import type { SavedRecording, SongBookmark } from '../utils/storage';
@@ -50,6 +52,7 @@ interface DialogueStudioProps {
   ) => void | boolean | Promise<void | boolean>;
   onDeleteRecording: (recordingId: string) => void;
   onToggleDifficult: (lineId: number) => void;
+  onSetLineMine: (lineId: number, mine: boolean | undefined) => void;
   onSetLineTime: (lineId: number, startTime: number | undefined) => void;
   onClearLineTimes: () => void;
   onBack: () => void;
@@ -85,6 +88,7 @@ export function DialogueStudio({
   onAddRecording,
   onDeleteRecording,
   onToggleDifficult,
+  onSetLineMine,
   onSetLineTime,
   onClearLineTimes,
   onBack,
@@ -199,7 +203,7 @@ export function DialogueStudio({
   const difficultCount = lines.filter((l) => l.isDifficult).length;
   const currentLine = visibleLines[safeIndex];
   const isCurrentUser = currentLine
-    ? userRoles.includes(currentLine.character)
+    ? isMineLine(currentLine, userRoles)
     : false;
   const hasMusic = audioFile !== null || youtubeVideoId !== null;
   const syncedCount = lines.filter((l) => l.startTime !== undefined).length;
@@ -256,17 +260,24 @@ export function DialogueStudio({
   const partnerCharacters = Array.from(
     new Set(
       lines
-        .map((l) => l.character)
-        .filter((char) => !userRoles.includes(char)),
+        .filter((l) => !isMineLine(l, userRoles))
+        .map((l) => l.character),
     ),
   );
+
+  // Bouton « Moi » : on ne garde un réglage propre à la bulle que s'il diffère du rôle
+  const handleToggleMine = (line: ScriptLine) => {
+    const nextMine = !isMineLine(line, userRoles);
+    const roleDefault = userRoles.includes(line.character);
+    onSetLineMine(line.id, nextMine === roleDefault ? undefined : nextMine);
+  };
 
   let replayTargetLine: ScriptLine | undefined;
   if (currentLine && !isCurrentUser) {
     replayTargetLine = currentLine;
   } else {
     for (let i = safeIndex - 1; i >= 0; i--) {
-      if (!userRoles.includes(visibleLines[i].character)) {
+      if (!isMineLine(visibleLines[i], userRoles)) {
         replayTargetLine = visibleLines[i];
         break;
       }
@@ -731,7 +742,7 @@ export function DialogueStudio({
           </p>
         ) : (
           visibleLines.map((line, index) => {
-            const isUser = userRoles.includes(line.character);
+            const isUser = isMineLine(line, userRoles);
             const isActive = index === safeIndex;
             const isUpcoming = upcomingCue?.lineId === line.id;
             const upcomingSeconds =
@@ -766,6 +777,22 @@ export function DialogueStudio({
                       </span>
                     )}
                   <div className="line-actions">
+                    <button
+                      type="button"
+                      className={`mine-btn ${isUser ? 'is-on' : ''}`}
+                      aria-pressed={isUser}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleMine(line);
+                      }}
+                      title={
+                        isUser
+                          ? 'Cette réplique est à vous (toucher pour la passer en « pas moi »)'
+                          : 'Marquer cette réplique comme la vôtre'
+                      }
+                    >
+                      <User size={16} /> Moi
+                    </button>
                     {hasMusic && syncMode && (
                       <button
                         type="button"

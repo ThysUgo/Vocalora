@@ -166,6 +166,13 @@ export function App() {
       userRoles: scene.userRoles.includes(character)
         ? scene.userRoles.filter((role) => role !== character)
         : [...scene.userRoles, character],
+      // Changer un rôle remet à zéro les réglages « Moi » de ce personnage
+      lines: scene.lines.map((line) => {
+        if (line.character !== character || line.mine === undefined) return line;
+        const { mine: _mine, ...rest } = line;
+        void _mine;
+        return rest;
+      }),
     }));
   };
 
@@ -184,13 +191,24 @@ export function App() {
         timestampQueues.set(key, list);
       }
     }
+    const mineQueues = new Map<string, boolean[]>();
+    for (const l of activeScene.lines) {
+      if (l.mine !== undefined) {
+        const key = `${l.character}::${l.text}`;
+        const list = mineQueues.get(key) ?? [];
+        list.push(l.mine);
+        mineQueues.set(key, list);
+      }
+    }
     const mergedLines = parsedLines.map((line) => {
       const key = `${line.character}::${line.text}`;
       const startTime = timestampQueues.get(key)?.shift();
+      const mine = mineQueues.get(key)?.shift();
       return {
         ...line,
         isDifficult: difficultKeys.has(key),
         startTime,
+        ...(mine !== undefined ? { mine } : {}),
       };
     });
     const hasMusic =
@@ -220,6 +238,20 @@ export function App() {
       lines: scene.lines.map((line) =>
         line.id === lineId ? { ...line, isDifficult: !line.isDifficult } : line,
       ),
+    }));
+  };
+  const handleSetLineMine = (lineId: number, mine: boolean | undefined) => {
+    updateActiveScene((scene) => ({
+      ...scene,
+      lines: scene.lines.map((line) => {
+        if (line.id !== lineId) return line;
+        if (mine === undefined) {
+          const { mine: _mine, ...rest } = line;
+          void _mine;
+          return rest;
+        }
+        return { ...line, mine };
+      }),
     }));
   };
   const handleSetLineTime = (lineId: number, startTime: number | undefined) => {
@@ -390,6 +422,7 @@ export function App() {
         onAddRecording={handleAddRecording}
         onDeleteRecording={handleDeleteRecording}
         onToggleDifficult={handleToggleDifficult}
+        onSetLineMine={handleSetLineMine}
         onSetLineTime={handleSetLineTime}
         onClearLineTimes={handleClearLineTimes}
         onBack={() => setView('import')}

@@ -43,9 +43,10 @@ function sanitizeLine(raw: unknown, fallbackId: number): ScriptLine | null {
       ? raw.startTime
       : undefined;
 
-  return startTime !== undefined
-    ? { id, character, text, isDifficult, startTime }
-    : { id, character, text, isDifficult };
+  const line: ScriptLine = { id, character, text, isDifficult };
+  if (startTime !== undefined) line.startTime = startTime;
+  if (typeof raw.mine === 'boolean') line.mine = raw.mine;
+  return line;
 }
 
 function sanitizeBookmark(raw: unknown): SongBookmark | null {

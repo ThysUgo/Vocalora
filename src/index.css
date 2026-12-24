@@ -1458,7 +1458,7 @@ body {
     padding: 0.75rem;
     max-height: 70vh;
     overflow-y: auto;
-    background: rgba(15, 23, 42, 0.98);
+    background: #0f172a;
     border-bottom: 1px solid var(--border);
     box-shadow: 0 12px 24px rgba(0, 0, 0, 0.45);
   }
@@ -1475,3 +1475,39 @@ body {
     flex: 1;
   }
 }
+/* ===== Bouton « Moi » et couleur des bulles ===== */
+.line-card.is-partner {
+  background: var(--surface);
+}
+
+.line-card.is-user {
+  background: #1e1b4b;
+  box-shadow: inset 6px 0 0 #6366f1;
+}
+
+.line-card.is-user.is-active {
+  background: #312e81;
+  border-color: #818cf8;
+}
+
+.mine-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 36px;
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.mine-btn.is-on {
+  background: #6366f1;
+  border-color: #818cf8;
+  color: #fff;
+}
+

@@ -6,5 +6,7 @@ export interface ScriptLine {
   text: string;
   stageDirection?: string;
   isDifficult: boolean;
+  /** Réglage « Moi / Pas moi » propre à cette bulle. Si absent, on suit le rôle du personnage. */
+  mine?: boolean;
   startTime?: number;
 }
