@@ -11,8 +11,8 @@ interface YouTubePlayerProps {
   onDeleteBookmark: (id: string) => void;
   onTimeUpdate?: (time: number, isPlaying: boolean) => void;
   seekRequest?: { time: number; id: number } | null;
-  /** Un nouveau numéro ici met la lecture en pause (bouton Stop du bas) */
-  pauseRequest?: number;
+  /** Commande lecture/pause depuis le bouton du bas de DialogueStudio */
+  playbackRequest?: { action: 'play' | 'pause'; id: number } | null;
 }
 
 interface YTPlayerInstance {
@@ -100,7 +100,7 @@ export function YouTubePlayer({
   onDeleteBookmark,
   onTimeUpdate,
   seekRequest,
-  pauseRequest,
+  playbackRequest,
 }: YouTubePlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
@@ -121,7 +121,7 @@ export function YouTubePlayer({
   const loopBRef = useRef<number | null>(null);
   const loopEnabledRef = useRef(false);
   const lastSeekIdRef = useRef(0);
-  const lastPauseIdRef = useRef(0);
+  const lastPlaybackIdRef = useRef(0);
 
   useEffect(() => {
     loopARef.current = loopA;
@@ -129,11 +129,16 @@ export function YouTubePlayer({
     loopEnabledRef.current = loopEnabled;
   }, [loopA, loopB, loopEnabled]);
   useEffect(() => {
-    if (!pauseRequest || pauseRequest === lastPauseIdRef.current) return;
-    lastPauseIdRef.current = pauseRequest;
-    playerRef.current?.pauseVideo();
-  }, [pauseRequest]);
-
+    if (!playbackRequest || playbackRequest.id === lastPlaybackIdRef.current) {
+      return;
+    }
+    lastPlaybackIdRef.current = playbackRequest.id;
+    if (playbackRequest.action === 'pause') {
+      playerRef.current?.pauseVideo();
+    } else if (isReady) {
+      playerRef.current?.playVideo();
+    }
+  }, [playbackRequest, isReady]);
   useEffect(() => {
     onTimeUpdate?.(currentTime, isPlaying);
   }, [currentTime, isPlaying, onTimeUpdate]);

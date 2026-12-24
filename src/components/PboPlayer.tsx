@@ -12,8 +12,8 @@ interface PboPlayerProps {
   onDeleteBookmark: (id: string) => void;
   onTimeUpdate?: (time: number, isPlaying: boolean) => void;
   seekRequest?: { time: number; id: number } | null;
-  /** Un nouveau numéro ici met la lecture en pause (bouton Stop du bas) */
-  pauseRequest?: number;
+  /** Commande lecture/pause depuis le bouton du bas de DialogueStudio */
+  playbackRequest?: { action: 'play' | 'pause'; id: number } | null;
 }
 
 const SPEED_OPTIONS = [0.6, 0.75, 0.85, 1, 1.15];
@@ -33,7 +33,7 @@ export function PboPlayer({
   onDeleteBookmark,
   onTimeUpdate,
   seekRequest,
-  pauseRequest,
+  playbackRequest,
 }: PboPlayerProps) {
   const waveformRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WaveSurfer | null>(null);
@@ -53,23 +53,29 @@ export function PboPlayer({
   const loopBRef = useRef<number | null>(null);
   const loopEnabledRef = useRef(false);
   const lastSeekIdRef = useRef(0);
-  const lastPauseIdRef = useRef(0);
+  const lastPlaybackIdRef = useRef(0);
 
   useEffect(() => {
     loopARef.current = loopA;
     loopBRef.current = loopB;
     loopEnabledRef.current = loopEnabled;
   }, [loopA, loopB, loopEnabled]);
+
   useEffect(() => {
-    if (!pauseRequest || pauseRequest === lastPauseIdRef.current) return;
-    lastPauseIdRef.current = pauseRequest;
-    wsRef.current?.pause();
-  }, [pauseRequest]);
+    if (!playbackRequest || playbackRequest.id === lastPlaybackIdRef.current) {
+      return;
+    }
+    lastPlaybackIdRef.current = playbackRequest.id;
+    if (playbackRequest.action === 'pause') {
+      wsRef.current?.pause();
+    } else if (isReady) {
+      wsRef.current?.play()?.catch(() => {});
+    }
+  }, [playbackRequest, isReady]);
 
   useEffect(() => {
     onTimeUpdate?.(currentTime, isPlaying);
   }, [currentTime, isPlaying, onTimeUpdate]);
-
   useEffect(() => {
     if (
       !seekRequest ||

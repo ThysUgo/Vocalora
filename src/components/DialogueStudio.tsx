@@ -17,9 +17,10 @@ import {
   Flag,
   Mic,
   Music,
+  Pause,
+  Play,
   RotateCcw,
   SlidersHorizontal,
-  Square,
   Sun,
   Tag,
   Trash2,
@@ -210,19 +211,16 @@ export function DialogueStudio({
     id: number;
   } | null>(null);
   const seekIdRef = useRef(0);
-  const [pauseRequest, setPauseRequest] = useState(0);
+  const [playbackRequest, setPlaybackRequest] = useState<{
+    action: 'play' | 'pause';
+    id: number;
+  } | null>(null);
+  const playbackIdRef = useRef(0);
 
   const handleAudioTimeUpdate = useCallback((time: number, playing: boolean) => {
     setAudioTime(time);
     setAudioPlaying(playing);
   }, []);
-
-  // Bouton Stop : coupe la voix du partenaire et met la musique en pause
-  const handleStopAll = () => {
-    stop();
-    setPauseRequest((prev) => prev + 1);
-  };
-  const canStop = audioPlaying || isSpeaking;
 
   const handleSeekAudio = (time: number) => {
     seekIdRef.current += 1;
@@ -396,6 +394,29 @@ export function DialogueStudio({
       rate: ttsRate,
       voiceURI: charVoices[line.character],
     });
+  };
+  const isPlaybackActive = (hasMusic && audioPlaying) || isSpeaking;
+  const canTogglePlayback =
+    isPlaybackActive ||
+    hasMusic ||
+    (ttsSupported && replayTargetLine !== undefined);
+
+  const handleTogglePlayback = () => {
+    if (isPlaybackActive) {
+      stop();
+      if (hasMusic) {
+        playbackIdRef.current += 1;
+        setPlaybackRequest({ action: 'pause', id: playbackIdRef.current });
+      }
+      return;
+    }
+
+    if (hasMusic) {
+      playbackIdRef.current += 1;
+      setPlaybackRequest({ action: 'play', id: playbackIdRef.current });
+    } else if (ttsSupported && replayTargetLine) {
+      handleReplayLine(replayTargetLine);
+    }
   };
 
   useEffect(() => {
@@ -758,7 +779,7 @@ export function DialogueStudio({
             onDeleteBookmark={onDeleteBookmark}
             onTimeUpdate={handleAudioTimeUpdate}
             seekRequest={seekRequest}
-            pauseRequest={pauseRequest}
+            playbackRequest={playbackRequest}
           />
         </div>
       )}
@@ -773,7 +794,7 @@ export function DialogueStudio({
             onDeleteBookmark={onDeleteBookmark}
             onTimeUpdate={handleAudioTimeUpdate}
             seekRequest={seekRequest}
-            pauseRequest={pauseRequest}
+            playbackRequest={playbackRequest}
           />
         </div>
       )}
@@ -1132,14 +1153,28 @@ export function DialogueStudio({
 
         <button
           type="button"
-          className="btn btn-ghost btn-large nav-stop"
-          disabled={!canStop}
-          onClick={handleStopAll}
-          aria-label="Arrêter la musique et la voix"
-          title="Arrêter la musique et la voix"
+          className={`btn btn-ghost btn-large nav-playpause ${
+            isPlaybackActive ? 'is-playing' : ''
+          }`}
+          disabled={!canTogglePlayback}
+          onClick={handleTogglePlayback}
+          aria-label={
+            isPlaybackActive
+              ? 'Mettre en pause la lecture'
+              : hasMusic
+                ? 'Lancer la musique'
+                : 'Lire la réplique du partenaire'
+          }
+          title={
+            isPlaybackActive
+              ? 'Mettre en pause la lecture'
+              : hasMusic
+                ? 'Lancer la musique'
+                : 'Lire la réplique du partenaire'
+          }
         >
-          <Square size={18} fill="currentColor" />
-          <span>Stop</span>
+          {isPlaybackActive ? <Pause size={18} /> : <Play size={18} />}
+          <span>{isPlaybackActive ? 'Pause' : 'Lecture'}</span>
         </button>
 
         <span className="progress-text">

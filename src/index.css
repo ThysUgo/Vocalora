@@ -1612,9 +1612,18 @@ body {
   white-space: nowrap;
 }
 
-.nav-stop:not(:disabled) {
-  color: var(--danger);
-  border-color: var(--danger);
+.nav-playpause {
+  white-space: nowrap;
+}
+
+.nav-playpause:not(:disabled) {
+  color: #93c5fd;
+  border-color: var(--primary);
+}
+
+.nav-playpause.is-playing:not(:disabled) {
+  color: var(--partner);
+  border-color: var(--partner);
 }
 
 @media (max-width: 640px) {
