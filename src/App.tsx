@@ -1,5 +1,5 @@
 import { type ChangeEvent, useEffect, useRef, useState } from 'react';
-import { Download, Upload } from 'lucide-react';
+import { ArrowLeftRight, ChevronDown, Download, Upload } from 'lucide-react';
 import {
   createSceneId,
   deleteRecordingAudio,
@@ -478,60 +478,6 @@ export function App() {
         onDeleteScene={handleDeleteScene}
         onRenameActiveScene={handleRenameActiveScene}
       />
-      <div className="backup-bar-wrap">
-        <div className="backup-bar">
-          <span className="muted backup-bar-label">
-            Transfert PC ↔ Téléphone (JSON)
-          </span>
-          <div className="btn-row">
-            <button
-              type="button"
-              className="btn btn-ghost backup-btn"
-              onClick={handleExportActiveScene}
-              title="Exporter la scène active (texte, rôles, repères et timecodes ; sans audio ni prises)"
-            >
-              <Download size={16} />{' '}
-              {scenes.length > 1 ? 'Exporter cette scène' : 'Exporter (.json)'}
-            </button>
-            {scenes.length > 1 && (
-              <button
-                type="button"
-                className="btn btn-ghost backup-btn"
-                onClick={handleExportAllScenes}
-                title="Exporter toutes les scènes de la bibliothèque"
-              >
-                <Download size={16} /> Exporter tout ({scenes.length})
-              </button>
-            )}
-            <input
-              ref={backupInputRef}
-              type="file"
-              accept="application/json,.json"
-              onChange={handleImportBackup}
-              style={{ display: 'none' }}
-            />
-            <button
-              type="button"
-              className="btn btn-ghost backup-btn"
-              onClick={() => backupInputRef.current?.click()}
-              title="Importer un fichier de sauvegarde Singora (.json)"
-            >
-              <Upload size={16} /> Importer (.json)
-            </button>
-          </div>
-        </div>
-        {backupFeedback && (
-          <p
-            className={
-              backupFeedback.kind === 'error'
-                ? 'yt-error backup-feedback'
-                : 'backup-feedback is-ok'
-            }
-          >
-            {backupFeedback.text}
-          </p>
-        )}
-      </div>
       <ImportView
         rawText={activeScene.rawText}
         onRawTextChange={handleRawTextChange}
@@ -543,6 +489,68 @@ export function App() {
         onYoutubeUrlChange={handleYoutubeUrlChange}
         onStartRehearsal={handleStartRehearsal}
       />
+
+      <div className="transfer-wrap">
+        {backupFeedback && (
+          <p
+            className={
+              backupFeedback.kind === 'error'
+                ? 'yt-error backup-feedback'
+                : 'backup-feedback is-ok'
+            }
+          >
+            {backupFeedback.text}
+          </p>
+        )}
+        <details className="transfer-card">
+          <summary className="transfer-summary">
+            <ArrowLeftRight size={16} />
+            <span>Transfert PC ↔ téléphone</span>
+            <ChevronDown size={16} className="transfer-chevron" />
+          </summary>
+          <div className="transfer-body">
+            <p className="muted transfer-hint">
+              Fichier .json : texte, rôles, repères et annotations. L'audio et
+              les prises ne sont pas inclus.
+            </p>
+            <div className="transfer-actions">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={handleExportActiveScene}
+                title="Exporter la scène active"
+              >
+                <Download size={16} /> Cette scène
+              </button>
+              {scenes.length > 1 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={handleExportAllScenes}
+                  title="Exporter toutes les scènes de la bibliothèque"
+                >
+                  <Download size={16} /> Tout ({scenes.length})
+                </button>
+              )}
+              <input
+                ref={backupInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleImportBackup}
+                style={{ display: 'none' }}
+              />
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => backupInputRef.current?.click()}
+                title="Importer un fichier de sauvegarde (.json)"
+              >
+                <Upload size={16} /> Importer
+              </button>
+            </div>
+          </div>
+        </details>
+      </div>
     </div>
   );
 }

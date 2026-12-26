@@ -17,14 +17,6 @@ interface ImportViewProps {
   onStartRehearsal: (lines: ScriptLine[]) => void;
 }
 
-interface ImportViewProps {
-  rawText: string;
-  onRawTextChange: (text: string) => void;
-  userRoles: string[];
-  onToggleRole: (character: string) => void;
-  onStartRehearsal: (lines: ScriptLine[]) => void;
-}
-
 export function ImportView({
   rawText,
   onRawTextChange,
@@ -89,17 +81,10 @@ export function ImportView({
 
   return (
     <div className="container">
-      <header className="page-header">
-        <h1>Répétiteur Comédie Musicale</h1>
-        <p className="subtitle">
-          Collez votre scène au format <code>PERSONNAGE : Réplique (didascalie)</code>
-        </p>
-      </header>
-
       <section className="card">
         <div className="card-header">
           <label htmlFor="script-input" className="label">
-            Texte de la scène
+            1. Texte de la scène
           </label>
           <div className="btn-row">
             <label className="btn btn-ghost file-btn">
@@ -127,6 +112,10 @@ export function ImportView({
           </div>
         </div>
 
+        <p className="muted import-hint">
+          Format : <code>PERSONNAGE : Réplique (didascalie)</code>
+        </p>
+
         <textarea
           id="script-input"
           className="script-textarea"
@@ -142,7 +131,7 @@ export function ImportView({
       <section className="card">
         <div className="card-header">
           <span className="label">
-            1. Choisissez votre rôle ({lines.length} répliques détectées)
+            2. Choisissez votre rôle ({lines.length} répliques détectées)
           </span>
         </div>
 
@@ -170,7 +159,7 @@ export function ImportView({
       </section>
       <section className="card">
         <div className="card-header">
-          <span className="label">2. Piste audio PBO (optionnel)</span>
+          <span className="label">3. Piste audio (optionnel)</span>
           <label className="btn btn-ghost file-btn">
             <Upload size={16} />
             {audioFile ? 'Changer de fichier' : 'Importer MP3 / WAV'}

@@ -278,20 +278,14 @@ export function VoiceRehearsal({
       if (!cancelled) setIsSpeakingPartner(false);
     };
 
-    setIsSpeakingPartner(true);
+    // isSpeakingPartner passe à true dans utterance.onstart
     window.speechSynthesis.speak(utterance);
 
     return () => {
       cancelled = true;
       if (delayTimer !== null) window.clearTimeout(delayTimer);
       utterance.onstart = null;
-      utterance.onend = null;      if (!cancelled) setIsSpeakingPartner(false);
-    };
-
-    // isSpeakingPartner passe à true dans utterance.onstart
-    window.speechSynthesis.speak(utterance);
-
-    return () => {
+      utterance.onend = null;
       utterance.onerror = null;
       window.speechSynthesis.cancel();
       setIsSpeakingPartner(false);
