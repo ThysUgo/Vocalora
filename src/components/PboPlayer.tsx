@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import WaveSurfer from 'wavesurfer.js';
-import { ChevronDown, ChevronUp, Pause, Play, Repeat, SkipBack, X } from 'lucide-react';
-import { SongBookmarks } from './SongBookmarks.tsx';
+import { ChevronDown, ChevronUp, Pause, Play, SkipBack, X } from 'lucide-react';
+import { LoopControls, type LoopUpdate } from './LoopControls';
 import type { SongBookmark } from '../utils/storage';
 
 interface PboPlayerProps {
   audioFile: File;
   onRemove?: () => void;
   bookmarks: SongBookmark[];
-  onAddBookmark: (bookmark: Omit<SongBookmark, 'id'>) => void;
+  onAddBookmark: (bookmark: Omit<SongBookmark, 'id'>) => string;
+  onUpdateBookmark: (id: string, updates: LoopUpdate) => void;
   onDeleteBookmark: (id: string) => void;
   onTimeUpdate?: (time: number, isPlaying: boolean) => void;
   seekRequest?: { time: number; id: number } | null;
@@ -30,6 +31,7 @@ export function PboPlayer({
   onRemove,
   bookmarks,
   onAddBookmark,
+  onUpdateBookmark,
   onDeleteBookmark,
   onTimeUpdate,
   seekRequest,
@@ -45,10 +47,18 @@ export function PboPlayer({
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
 
-  const [loopA, setLoopA] = useState<number | null>(null);
-  const [loopB, setLoopB] = useState<number | null>(null);
+  const [selectedLoopId, setSelectedLoopId] = useState<string | null>(
+    () => bookmarks[0]?.id ?? null,
+  );
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [isCompact, setIsCompact] = useState(false);
+
+  const activeLoop =
+    selectedLoopId !== null
+      ? (bookmarks.find((b) => b.id === selectedLoopId) ?? null)
+      : null;
+  const loopA = activeLoop?.start ?? null;
+  const loopB = activeLoop?.end ?? null;
 
   const loopARef = useRef<number | null>(null);
   const loopBRef = useRef<number | null>(null);
@@ -193,35 +203,6 @@ export function PboPlayer({
     wsRef.current?.setPlaybackRate(rate, true);
   };
 
-  const handleSetA = () => {
-    const t = wsRef.current?.getCurrentTime() ?? 0;
-    setLoopA(t);
-    if (loopB !== null && t >= loopB) {
-      setLoopB(null);
-      setLoopEnabled(false);
-    }
-  };
-
-  const handleSetB = () => {
-    const t = wsRef.current?.getCurrentTime() ?? 0;
-    if (loopA !== null && t < loopA) {
-      setLoopB(loopA);
-      setLoopA(t);
-      setLoopEnabled(true);
-      return;
-    }
-    setLoopB(t);
-    if (loopA !== null && t > loopA) {
-      setLoopEnabled(true);
-    }
-  };
-
-  const handleClearLoop = () => {
-    setLoopA(null);
-    setLoopB(null);
-    setLoopEnabled(false);
-  };
-
   const handleRestart = () => {
     const ws = wsRef.current;
     if (!ws) return;
@@ -238,19 +219,10 @@ export function PboPlayer({
     ws.setTime(next);
   };
 
-  const handleJumpToBookmark = (bookmark: SongBookmark) => {
+  const handleSeekTo = (time: number) => {
     const ws = wsRef.current;
     if (!ws || !isReady) return;
-
-    if (bookmark.end !== undefined && bookmark.end > bookmark.start) {
-      setLoopA(bookmark.start);
-      setLoopB(bookmark.end);
-      setLoopEnabled(true);
-    } else {
-      setLoopEnabled(false);
-    }
-
-    const target = Math.max(0, Math.min(duration, bookmark.start));
+    const target = Math.max(0, Math.min(duration, time));
     ws.setTime(target);
     setCurrentTime(target);
   };
@@ -347,42 +319,6 @@ export function PboPlayer({
           </button>
         </div>
 
-        <div className="btn-row">
-          <button
-            type="button"
-            className="btn"
-            disabled={!isReady}
-            onClick={handleSetA}
-          >
-            A {loopA !== null ? `(${formatTime(loopA)})` : ''}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={!isReady}
-            onClick={handleSetB}
-          >
-            B {loopB !== null ? `(${formatTime(loopB)})` : ''}
-          </button>
-          <button
-            type="button"
-            className={`btn ${loopEnabled ? 'btn-active' : 'btn-ghost'}`}
-            disabled={!hasValidLoop}
-            onClick={() => setLoopEnabled((prev) => !prev)}
-          >
-            <Repeat size={16} /> {loopEnabled ? 'ON' : 'OFF'}
-          </button>
-          {(loopA !== null || loopB !== null) && (
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={handleClearLoop}
-            >
-              Effacer
-            </button>
-          )}
-        </div>
-
         <div className="segmented">
           {SPEED_OPTIONS.map((rate) => (
             <button
@@ -397,15 +333,20 @@ export function PboPlayer({
           ))}
         </div>
       </div>
-      <SongBookmarks
-        bookmarks={bookmarks}
+
+      <LoopControls
+        loops={bookmarks}
+        selectedLoopId={selectedLoopId}
+        onSelectLoop={setSelectedLoopId}
+        loopEnabled={loopEnabled}
+        onToggleLoopEnabled={setLoopEnabled}
         isReady={isReady}
-        currentTime={currentTime}
-        loopA={loopA}
-        loopB={loopB}
-        onJumpTo={handleJumpToBookmark}
-        onAddBookmark={onAddBookmark}
-        onDeleteBookmark={onDeleteBookmark}
+        duration={duration}
+        getCurrentTime={() => wsRef.current?.getCurrentTime() ?? currentTime}
+        onSeekTo={handleSeekTo}
+        onAddLoop={onAddBookmark}
+        onUpdateLoop={onUpdateBookmark}
+        onDeleteLoop={onDeleteBookmark}
       />
     </section>
   );

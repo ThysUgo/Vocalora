@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Pause, Play, Repeat, SkipBack, X } from 'lucide-react';
-import { SongBookmarks } from './SongBookmarks.tsx';
+import { ChevronDown, ChevronUp, Pause, Play, SkipBack, X } from 'lucide-react';
+import { LoopControls, type LoopUpdate } from './LoopControls';
 import type { SongBookmark } from '../utils/storage';
 
 interface YouTubePlayerProps {
   videoId: string;
   onRemove?: () => void;
   bookmarks: SongBookmark[];
-  onAddBookmark: (bookmark: Omit<SongBookmark, 'id'>) => void;
+  onAddBookmark: (bookmark: Omit<SongBookmark, 'id'>) => string;
+  onUpdateBookmark: (id: string, updates: LoopUpdate) => void;
   onDeleteBookmark: (id: string) => void;
   onTimeUpdate?: (time: number, isPlaying: boolean) => void;
   seekRequest?: { time: number; id: number } | null;
@@ -82,6 +83,7 @@ function formatTime(seconds: number): string {
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
+
 function getYouTubeErrorMessage(code: number): string {
   if (code === 101 || code === 150 || code === 153) {
     return "YouTube bloque la lecture intégrée de ce clip officiel. Essayez une version karaoké/instrumentale ou importez un MP3.";
@@ -97,6 +99,7 @@ export function YouTubePlayer({
   onRemove,
   bookmarks,
   onAddBookmark,
+  onUpdateBookmark,
   onDeleteBookmark,
   onTimeUpdate,
   seekRequest,
@@ -111,11 +114,19 @@ export function YouTubePlayer({
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
 
-  const [loopA, setLoopA] = useState<number | null>(null);
-  const [loopB, setLoopB] = useState<number | null>(null);
+  const [selectedLoopId, setSelectedLoopId] = useState<string | null>(
+    () => bookmarks[0]?.id ?? null,
+  );
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [isCompact, setIsCompact] = useState(false);
   const [ytError, setYtError] = useState<string | null>(null);
+
+  const activeLoop =
+    selectedLoopId !== null
+      ? (bookmarks.find((b) => b.id === selectedLoopId) ?? null)
+      : null;
+  const loopA = activeLoop?.start ?? null;
+  const loopB = activeLoop?.end ?? null;
 
   const loopARef = useRef<number | null>(null);
   const loopBRef = useRef<number | null>(null);
@@ -128,6 +139,7 @@ export function YouTubePlayer({
     loopBRef.current = loopB;
     loopEnabledRef.current = loopEnabled;
   }, [loopA, loopB, loopEnabled]);
+
   useEffect(() => {
     if (!playbackRequest || playbackRequest.id === lastPlaybackIdRef.current) {
       return;
@@ -139,6 +151,7 @@ export function YouTubePlayer({
       playerRef.current?.playVideo();
     }
   }, [playbackRequest, isReady]);
+
   useEffect(() => {
     onTimeUpdate?.(currentTime, isPlaying);
   }, [currentTime, isPlaying, onTimeUpdate]);
@@ -293,35 +306,6 @@ export function YouTubePlayer({
     playerRef.current?.setPlaybackRate(rate);
   };
 
-  const handleSetA = () => {
-    const t = playerRef.current?.getCurrentTime() ?? 0;
-    setLoopA(t);
-    if (loopB !== null && t >= loopB) {
-      setLoopB(null);
-      setLoopEnabled(false);
-    }
-  };
-
-  const handleSetB = () => {
-    const t = playerRef.current?.getCurrentTime() ?? 0;
-    if (loopA !== null && t < loopA) {
-      setLoopB(loopA);
-      setLoopA(t);
-      setLoopEnabled(true);
-      return;
-    }
-    setLoopB(t);
-    if (loopA !== null && t > loopA) {
-      setLoopEnabled(true);
-    }
-  };
-
-  const handleClearLoop = () => {
-    setLoopA(null);
-    setLoopB(null);
-    setLoopEnabled(false);
-  };
-
   const handleRestart = () => {
     const player = playerRef.current;
     if (!player || !isReady) return;
@@ -338,20 +322,14 @@ export function YouTubePlayer({
     player.seekTo(next, true);
     setCurrentTime(next);
   };
-  const handleJumpToBookmark = (bookmark: SongBookmark) => {
+
+  const handleSeekTo = (time: number) => {
     const player = playerRef.current;
     if (!player || !isReady) return;
-
-    if (bookmark.end !== undefined && bookmark.end > bookmark.start) {
-      setLoopA(bookmark.start);
-      setLoopB(bookmark.end);
-      setLoopEnabled(true);
-    } else {
-      setLoopEnabled(false);
-    }
-
-    player.seekTo(bookmark.start, true);
-    setCurrentTime(bookmark.start);
+    const maxTime = duration > 0 ? duration : Number.MAX_SAFE_INTEGER;
+    const target = Math.max(0, Math.min(maxTime, time));
+    player.seekTo(target, true);
+    setCurrentTime(target);
   };
 
   const hasValidLoop = loopA !== null && loopB !== null && loopB > loopA;
@@ -446,42 +424,6 @@ export function YouTubePlayer({
           </button>
         </div>
 
-        <div className="btn-row">
-          <button
-            type="button"
-            className="btn"
-            disabled={!isReady}
-            onClick={handleSetA}
-          >
-            A {loopA !== null ? `(${formatTime(loopA)})` : ''}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={!isReady}
-            onClick={handleSetB}
-          >
-            B {loopB !== null ? `(${formatTime(loopB)})` : ''}
-          </button>
-          <button
-            type="button"
-            className={`btn ${loopEnabled ? 'btn-active' : 'btn-ghost'}`}
-            disabled={!hasValidLoop}
-            onClick={() => setLoopEnabled((prev) => !prev)}
-          >
-            <Repeat size={16} /> {loopEnabled ? 'ON' : 'OFF'}
-          </button>
-          {(loopA !== null || loopB !== null) && (
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={handleClearLoop}
-            >
-              Effacer
-            </button>
-          )}
-        </div>
-
         <div className="segmented">
           {SPEED_OPTIONS.map((rate) => (
             <button
@@ -496,15 +438,20 @@ export function YouTubePlayer({
           ))}
         </div>
       </div>
-      <SongBookmarks
-        bookmarks={bookmarks}
+
+      <LoopControls
+        loops={bookmarks}
+        selectedLoopId={selectedLoopId}
+        onSelectLoop={setSelectedLoopId}
+        loopEnabled={loopEnabled}
+        onToggleLoopEnabled={setLoopEnabled}
         isReady={isReady}
-        currentTime={currentTime}
-        loopA={loopA}
-        loopB={loopB}
-        onJumpTo={handleJumpToBookmark}
-        onAddBookmark={onAddBookmark}
-        onDeleteBookmark={onDeleteBookmark}
+        duration={duration}
+        getCurrentTime={() => playerRef.current?.getCurrentTime() ?? currentTime}
+        onSeekTo={handleSeekTo}
+        onAddLoop={onAddBookmark}
+        onUpdateLoop={onUpdateBookmark}
+        onDeleteLoop={onDeleteBookmark}
       />
     </section>
   );

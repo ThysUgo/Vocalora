@@ -378,7 +378,7 @@ export function App() {
     }));
   };
 
-  const handleAddBookmark = (bookmark: Omit<SongBookmark, 'id'>) => {
+  const handleAddBookmark = (bookmark: Omit<SongBookmark, 'id'>): string => {
     const nextBookmark: SongBookmark = {
       ...bookmark,
       id: createSceneId(),
@@ -386,6 +386,28 @@ export function App() {
     updateActiveScene((scene) => ({
       ...scene,
       bookmarks: [...(scene.bookmarks ?? []), nextBookmark],
+    }));
+    return nextBookmark.id;
+  };
+
+  const handleUpdateBookmark = (
+    bookmarkId: string,
+    updates: { label?: string; start: number; end?: number },
+  ) => {
+    updateActiveScene((scene) => ({
+      ...scene,
+      bookmarks: (scene.bookmarks ?? []).map((b) => {
+        if (b.id !== bookmarkId) return b;
+        const next: SongBookmark = {
+          id: b.id,
+          label: updates.label ?? b.label,
+          start: updates.start,
+        };
+        if (updates.end !== undefined && updates.end > updates.start) {
+          next.end = updates.end;
+        }
+        return next;
+      }),
     }));
   };
 
