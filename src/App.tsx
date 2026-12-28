@@ -516,6 +516,7 @@ export function App() {
           onRemoveYoutube={() => handleYoutubeUrlChange('')}
           bookmarks={activeScene.bookmarks ?? []}
           onAddBookmark={handleAddBookmark}
+          onUpdateBookmark={handleUpdateBookmark}
           onDeleteBookmark={handleDeleteBookmark}
           youtubeUrl={activeScene.youtubeUrl}
           recordings={activeScene.recordings ?? []}

@@ -67,7 +67,11 @@ interface DialogueStudioProps {
   youtubeVideoId: string | null;
   onRemoveYoutube: () => void;
   bookmarks: SongBookmark[];
-  onAddBookmark: (bookmark: Omit<SongBookmark, 'id'>) => void;
+  onAddBookmark: (bookmark: Omit<SongBookmark, 'id'>) => string;
+  onUpdateBookmark: (
+    id: string,
+    updates: { label?: string; start: number; end?: number },
+  ) => void;
   onDeleteBookmark: (id: string) => void;
   youtubeUrl: string;
   recordings: SavedRecording[];
@@ -139,6 +143,7 @@ export function DialogueStudio({
   onRemoveYoutube,
   bookmarks,
   onAddBookmark,
+  onUpdateBookmark,
   onDeleteBookmark,
   youtubeUrl,
   recordings,
@@ -243,7 +248,9 @@ export function DialogueStudio({
   } | null>(null);
   // Mode « Chanteurs » : attribution visuelle 1 ou plusieurs chanteurs par ligne
   const [singerMode, setSingerMode] = useState(false);
-  const [customSingers, setCustomSingers] = useState<string[]>([]);
+  const [knownSingers, setKnownSingers] = useState<string[]>(() =>
+    Array.from(new Set(lines.flatMap((l) => splitSingers(l.character)))),
+  );
   const [brushSinger, setBrushSinger] = useState('');
   const [newSingerName, setNewSingerName] = useState('');
   const [paintMode, setPaintMode] = useState<'replace' | 'multi'>('replace');
@@ -291,8 +298,8 @@ export function DialogueStudio({
 
   const allSingers = Array.from(
     new Set([
+      ...knownSingers,
       ...lines.flatMap((l) => splitSingers(l.character)),
-      ...customSingers,
     ]),
   );
   const activeBrush =
@@ -396,7 +403,7 @@ export function DialogueStudio({
       .toUpperCase();
     if (!clean) return;
     if (!allSingers.includes(clean)) {
-      setCustomSingers((prev) => [...prev, clean]);
+      setKnownSingers((prev) => [...prev, clean]);
     }
     setBrushSinger(clean);
     setRangeStartIndex(null);
@@ -910,6 +917,7 @@ export function DialogueStudio({
             onRemove={onRemoveAudio}
             bookmarks={bookmarks}
             onAddBookmark={onAddBookmark}
+            onUpdateBookmark={onUpdateBookmark}
             onDeleteBookmark={onDeleteBookmark}
             onTimeUpdate={handleAudioTimeUpdate}
             seekRequest={seekRequest}
@@ -925,6 +933,7 @@ export function DialogueStudio({
             onRemove={onRemoveYoutube}
             bookmarks={bookmarks}
             onAddBookmark={onAddBookmark}
+            onUpdateBookmark={onUpdateBookmark}
             onDeleteBookmark={onDeleteBookmark}
             onTimeUpdate={handleAudioTimeUpdate}
             seekRequest={seekRequest}
