@@ -1,7 +1,12 @@
 import type { ScriptLine } from '../types/script';
+import { joinSingers, splitSingers } from './roles';
 
-// Matches "CLAIRE : Bonjour" or "Le Maire : Silence" (1 to 3 words before ":")
-const CHARACTER_LINE_REGEX = /^([A-ZÀ-ÖØ-Þ][A-ZÀ-ÖØ-Þa-zà-öø-ÿ0-9'-]*(?:\s+[A-ZÀ-ÖØ-Þa-zà-öø-ÿ0-9'-]+){0,2})\s*:\s*(.*)$/;
+// Reconnaît "CLAIRE : Bonjour", "Le Maire : Silence" et les multi-chanteurs "MARIE + PAUL : Refrain"
+const SINGLE_CHARACTER_PATTERN =
+  "[A-ZÀ-ÖØ-ÞŒŸ][A-ZÀ-ÖØ-ÞŒŸa-zà-öø-ÿœ0-9'-]*(?:\\s+[A-ZÀ-ÖØ-ÞŒŸa-zà-öø-ÿœ0-9'-]+){0,2}";
+const CHARACTER_LINE_REGEX = new RegExp(
+  `^(${SINGLE_CHARACTER_PATTERN}(?:\\s*\\+\\s*${SINGLE_CHARACTER_PATTERN})*)\\s*:\\s*(.*)$`,
+);
 const STAGE_DIRECTION_REGEX = /\(([^)]+)\)/g;
 
 function extractDirections(raw: string): { spoken: string; directions: string[] } {
@@ -31,10 +36,13 @@ export function parseScript(rawText: string): {
 
     const match = trimmed.match(CHARACTER_LINE_REGEX);
     if (match) {
-      const character = match[1].trim().toUpperCase();
+      const singers = splitSingers(match[1]);
+      const character = joinSingers(singers);
       const { spoken, directions } = extractDirections(match[2].trim());
 
-      characterSet.add(character);
+      for (const singer of singers) {
+        characterSet.add(singer);
+      }
       lines.push({
         id: nextId++,
         character,

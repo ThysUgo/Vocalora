@@ -19,20 +19,32 @@ import {
   Music,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   SlidersHorizontal,
   Sun,
   Tag,
   Trash2,
   User,
+  Users,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { useTTS } from '../hooks/useTTS';
 import { useWakeLock } from '../hooks/useWakeLock';
-import { isMineLine } from '../utils/roles';
+import {
+  isMineByRole,
+  isMineLine,
+  joinSingers,
+  splitSingers,
+} from '../utils/roles';
 import { ANNOTATION_SYMBOLS, SYMBOL_BY_ID } from '../utils/annotationSymbols';
+import {
+  buildSingerCardStyle,
+  buildSingerColorMap,
+  getSingerColor,
+} from '../utils/singerColors';
 import { getCueText, maskLine } from '../utils/textMasker';
 import {
   SYMBOL_IDS,
@@ -66,6 +78,8 @@ interface DialogueStudioProps {
   onDeleteRecording: (recordingId: string) => void;
   onToggleDifficult: (lineId: number) => void;
   onSetLineMine: (lineId: number, mine: boolean | undefined) => void;
+  onAssignSingers: (updates: { lineId: number; character: string }[]) => void;
+  onToggleRole: (character: string) => void;
   onSetLineAnnotations: (
     lineId: number,
     annotations: LineAnnotations | undefined,
@@ -83,11 +97,37 @@ const MASK_OPTIONS: { value: MaskLevel; label: string }[] = [
 ];
 const TTS_SPEED_OPTIONS = [0.8, 0.9, 1, 1.1, 1.2];
 const UPCOMING_LEAD_SECONDS = 3;
+
 function formatTimestamp(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+function computeNextLineCharacters(
+  targetLines: ScriptLine[],
+  singer: string,
+  mode: 'replace' | 'multi',
+): { lineId: number; character: string }[] {
+  if (mode === 'replace') {
+    return targetLines.map((line) => ({ lineId: line.id, character: singer }));
+  }
+
+  const allHaveAndRemovable = targetLines.every((line) => {
+    const current = splitSingers(line.character);
+    return current.includes(singer) && current.length > 1;
+  });
+
+  return targetLines.map((line) => {
+    const current = splitSingers(line.character);
+    const next = allHaveAndRemovable
+      ? current.filter((s) => s !== singer)
+      : current.includes(singer)
+        ? current
+        : [...current, singer];
+    return { lineId: line.id, character: joinSingers(next) };
+  });
 }
 
 export function DialogueStudio({
@@ -106,6 +146,8 @@ export function DialogueStudio({
   onDeleteRecording,
   onToggleDifficult,
   onSetLineMine,
+  onAssignSingers,
+  onToggleRole,
   onSetLineAnnotations,
   onSetLineTime,
   onClearLineTimes,
@@ -180,7 +222,8 @@ export function DialogueStudio({
 
   const changeFontScale = (delta: number) => {
     setFontScale((prev) => {
-      const next = Math.round(Math.min(1.8, Math.max(0.8, prev + delta)) * 100) / 100;
+      const next =
+        Math.round(Math.min(1.8, Math.max(0.8, prev + delta)) * 100) / 100;
       try {
         localStorage.setItem('singora-font-scale', String(next));
       } catch {
@@ -198,6 +241,15 @@ export function DialogueStudio({
     lineId: number;
     words: number[];
   } | null>(null);
+  // Mode « Chanteurs » : attribution visuelle 1 ou plusieurs chanteurs par ligne
+  const [singerMode, setSingerMode] = useState(false);
+  const [customSingers, setCustomSingers] = useState<string[]>([]);
+  const [brushSinger, setBrushSinger] = useState('');
+  const [newSingerName, setNewSingerName] = useState('');
+  const [paintMode, setPaintMode] = useState<'replace' | 'multi'>('replace');
+  const [rangeMode, setRangeMode] = useState(false);
+  const [rangeStartIndex, setRangeStartIndex] = useState<number | null>(null);
+
   const { isSupported: wakeLockSupported, isActive: wakeLockActive } =
     useWakeLock(keepAwake);
   const [audioTime, setAudioTime] = useState(0);
@@ -237,6 +289,18 @@ export function DialogueStudio({
   const hasMusic = audioFile !== null || youtubeVideoId !== null;
   const syncedCount = lines.filter((l) => l.startTime !== undefined).length;
 
+  const allSingers = Array.from(
+    new Set([
+      ...lines.flatMap((l) => splitSingers(l.character)),
+      ...customSingers,
+    ]),
+  );
+  const activeBrush =
+    brushSinger && allSingers.includes(brushSinger)
+      ? brushSinger
+      : (allSingers[0] ?? 'CHANT');
+  const singerColorMap = buildSingerColorMap(allSingers);
+
   const handleStampLine = useCallback(
     (lineId: number, index: number) => {
       const stamped = Math.round(audioTime * 10) / 10;
@@ -252,6 +316,7 @@ export function DialogueStudio({
     if (!currentLine) return;
     handleStampLine(currentLine.id, safeIndex);
   }, [currentLine, safeIndex, handleStampLine]);
+
   let upcomingCue: {
     lineId: number;
     remaining: number;
@@ -297,14 +362,66 @@ export function DialogueStudio({
   // Bouton « Moi » : on ne garde un réglage propre à la bulle que s'il diffère du rôle
   const handleToggleMine = (line: ScriptLine) => {
     const nextMine = !isMineLine(line, userRoles);
-    const roleDefault = userRoles.includes(line.character);
+    const roleDefault = isMineByRole(line, userRoles);
     onSetLineMine(line.id, nextMine === roleDefault ? undefined : nextMine);
   };
 
   const toggleAnnotateMode = () => {
     setAnnotateMode((prev) => !prev);
+    setSingerMode(false);
+    setRangeStartIndex(null);
     setSelection(null);
     setMenuOpen(false);
+  };
+
+  const toggleSingerMode = () => {
+    setSingerMode((prev) => {
+      const next = !prev;
+      if (next && !brushSinger && allSingers.length > 0) {
+        setBrushSinger(allSingers[0]);
+      }
+      return next;
+    });
+    setAnnotateMode(false);
+    setSelection(null);
+    setRangeStartIndex(null);
+    setMenuOpen(false);
+  };
+
+  const handleAddSinger = (rawName: string) => {
+    const clean = rawName
+      .replace(/\+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toUpperCase();
+    if (!clean) return;
+    if (!allSingers.includes(clean)) {
+      setCustomSingers((prev) => [...prev, clean]);
+    }
+    setBrushSinger(clean);
+    setRangeStartIndex(null);
+    setNewSingerName('');
+  };
+
+  const handlePaintLine = (line: ScriptLine, index: number) => {
+    if (!rangeMode) {
+      onAssignSingers(computeNextLineCharacters([line], activeBrush, paintMode));
+      setActiveIndex(index);
+      return;
+    }
+
+    if (rangeStartIndex === null) {
+      setRangeStartIndex(index);
+      setActiveIndex(index);
+      return;
+    }
+
+    const from = Math.min(rangeStartIndex, index);
+    const to = Math.max(rangeStartIndex, index);
+    const slice = visibleLines.slice(from, to + 1);
+    onAssignSingers(computeNextLineCharacters(slice, activeBrush, paintMode));
+    setRangeStartIndex(null);
+    setActiveIndex(index);
   };
 
   const handleSelectWord = (lineId: number, lineIndex: number, word: number) => {
@@ -478,6 +595,7 @@ export function DialogueStudio({
       .getElementById(`line-${current.id}`)
       ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [safeIndex, visibleLines]);
+
   const currentLineId = currentLine?.id;
   const currentLineText = currentLine?.text;
   const currentLineCharacter = currentLine?.character;
@@ -537,6 +655,14 @@ export function DialogueStudio({
     setRevealed((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const singerHint = rangeMode
+    ? rangeStartIndex !== null
+      ? `Début : ligne ${rangeStartIndex + 1} — touchez la fin (${paintMode === 'multi' ? '+ / − ' : ''}${activeBrush})`
+      : `Touchez la 1re ligne du passage (${paintMode === 'multi' ? '+ / − ' : ''}${activeBrush})`
+    : paintMode === 'multi'
+      ? `Touchez une ligne pour ajouter ou retirer ${activeBrush}`
+      : `Touchez une ligne pour l'attribuer à ${activeBrush}`;
+
   return (
     <div className="studio-layout">
       <header className="toolbar">
@@ -559,167 +685,176 @@ export function DialogueStudio({
           id="toolbar-menu"
           className={`toolbar-menu ${menuOpen ? 'is-open' : ''}`}
         >
-        <div className="segmented">
-          {MASK_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              className={`seg-btn ${maskLevel === opt.value ? 'active' : ''}`}
-              onClick={() => handleMaskChange(opt.value)}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+          <div className="segmented">
+            {MASK_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`seg-btn ${maskLevel === opt.value ? 'active' : ''}`}
+                onClick={() => handleMaskChange(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
 
-        <div className="toolbar-toggles">
+          <div className="toolbar-toggles">
             {ttsSupported && (
+              <button
+                type="button"
+                className={`btn ${ttsEnabled ? 'btn-active' : 'btn-ghost'}`}
+                onClick={() => setTtsEnabled((prev) => !prev)}
+              >
+                {ttsEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                {ttsEnabled
+                  ? isSpeaking
+                    ? 'Partenaire (parle…)'
+                    : 'Partenaire actif'
+                  : 'Partenaire vocal'}
+              </button>
+            )}
+            {ttsSupported && replayTargetLine && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => handleReplayLine(replayTargetLine)}
+                title="Réécouter la réplique du partenaire"
+              >
+                <RotateCcw size={16} /> Réécouter
+              </button>
+            )}
+            {ttsSupported && (
+              <button
+                type="button"
+                className={`btn ${showTtsSettings ? 'btn-active' : 'btn-ghost'}`}
+                onClick={() => setShowTtsSettings((prev) => !prev)}
+                title="Vitesse et voix du partenaire"
+              >
+                <SlidersHorizontal size={16} /> Voix
+              </button>
+            )}
             <button
               type="button"
-              className={`btn ${ttsEnabled ? 'btn-active' : 'btn-ghost'}`}
-              onClick={() => setTtsEnabled((prev) => !prev)}
+              className={`btn ${cueMode ? 'btn-active' : 'btn-ghost'}`}
+              onClick={() => setCueMode((prev) => !prev)}
             >
-              {ttsEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
-              {ttsEnabled
-                ? isSpeaking
-                  ? 'Partenaire (parle…)'
-                  : 'Partenaire actif'
-                : 'Partenaire vocal'}
+              Mode Top (Cue)
             </button>
-          )}
-          {ttsSupported && replayTargetLine && (
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => handleReplayLine(replayTargetLine)}
-              title="Réécouter la réplique du partenaire"
-            >
-              <RotateCcw size={16} /> Réécouter
-            </button>
-          )}
-          {ttsSupported && (
-            <button
-              type="button"
-              className={`btn ${showTtsSettings ? 'btn-active' : 'btn-ghost'}`}
-              onClick={() => setShowTtsSettings((prev) => !prev)}
-              title="Vitesse et voix du partenaire"
-            >
-              <SlidersHorizontal size={16} /> Voix
-            </button>
-          )}
-          <button
-            type="button"
-            className={`btn ${cueMode ? 'btn-active' : 'btn-ghost'}`}
-            onClick={() => setCueMode((prev) => !prev)}
-          >
-            Mode Top (Cue)
-          </button>
 
-          <button
-            type="button"
-            className={`btn ${difficultOnly ? 'btn-active' : 'btn-ghost'}`}
-            disabled={difficultCount === 0 && !difficultOnly}
-            onClick={() => {
-              setDifficultOnly((prev) => !prev);
-              setActiveIndex(0);
-            }}
-          >
-            <Flag size={16} /> Difficiles ({difficultCount})
-          </button>
+            <button
+              type="button"
+              className={`btn ${difficultOnly ? 'btn-active' : 'btn-ghost'}`}
+              disabled={difficultCount === 0 && !difficultOnly}
+              onClick={() => {
+                setDifficultOnly((prev) => !prev);
+                setActiveIndex(0);
+                setRangeStartIndex(null);
+              }}
+            >
+              <Flag size={16} /> Difficiles ({difficultCount})
+            </button>
 
-          {Object.keys(revealed).length > 0 && (
+            {Object.keys(revealed).length > 0 && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setRevealed({})}
+                title="Remasquer les mots dévoilés"
+              >
+                <RotateCcw size={16} /> Remasquer
+              </button>
+            )}
+            <div className="segmented font-size-group" title="Taille du texte">
+              <button
+                type="button"
+                className="seg-btn"
+                onClick={() => changeFontScale(-0.15)}
+                disabled={fontScale <= 0.8}
+              >
+                A-
+              </button>
+              <button
+                type="button"
+                className="seg-btn"
+                onClick={() => changeFontScale(1 - fontScale)}
+                title="Réinitialiser la taille"
+              >
+                {Math.round(fontScale * 100)}%
+              </button>
+              <button
+                type="button"
+                className="seg-btn"
+                onClick={() => changeFontScale(0.15)}
+                disabled={fontScale >= 1.8}
+              >
+                A+
+              </button>
+            </div>
+            {wakeLockSupported && (
+              <button
+                type="button"
+                className={`btn ${keepAwake && wakeLockActive ? 'btn-active' : 'btn-ghost'}`}
+                onClick={() => setKeepAwake((prev) => !prev)}
+                title="Empêcher la mise en veille de l'écran pendant la répétition"
+              >
+                <Sun size={16} /> {keepAwake ? 'Écran actif' : 'Veille auto'}
+              </button>
+            )}
+            {hasMusic && lines.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className={`btn ${karaokeFollow && syncedCount > 0 ? 'btn-active' : 'btn-ghost'}`}
+                  disabled={syncedCount === 0}
+                  onClick={() => setKaraokeFollow((prev) => !prev)}
+                  title="Défilement automatique des paroles avec la musique"
+                >
+                  <Music size={16} /> Karaoké
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${syncMode ? 'btn-active' : 'btn-ghost'}`}
+                  onClick={() => setSyncMode((prev) => !prev)}
+                  title="Synchroniser chaque ligne avec la piste audio"
+                >
+                  <Clock size={16} /> Synchroniser ({syncedCount}/{lines.length})
+                </button>
+              </>
+            )}
             <button
               type="button"
-              className="btn btn-ghost"
-              onClick={() => setRevealed({})}
-              title="Remasquer les mots dévoilés"
+              className={`btn ${showRecorder ? 'btn-active' : 'btn-ghost'}`}
+              onClick={() => setShowRecorder((prev) => !prev)}
+              title="S'enregistrer au micro et sauvegarder ses prises"
             >
-              <RotateCcw size={16} /> Remasquer
+              <Mic size={16} /> Enregistrer
+              {recordings.length > 0 ? ` (${recordings.length})` : ''}
             </button>
-          )}
-          <div className="segmented font-size-group" title="Taille du texte">
             <button
               type="button"
-              className="seg-btn"
-              onClick={() => changeFontScale(-0.15)}
-              disabled={fontScale <= 0.8}
+              className={`btn ${annotateMode ? 'btn-active' : 'btn-ghost'}`}
+              onClick={toggleAnnotateMode}
+              title="Poser des symboles colorés sous des mots (respirer, monter la voix…)"
             >
-              A-
+              <Tag size={16} /> Annoter
             </button>
             <button
               type="button"
-              className="seg-btn"
-              onClick={() => changeFontScale(1 - fontScale)}
-              title="Réinitialiser la taille"
+              className={`btn ${singerMode ? 'btn-active' : 'btn-ghost'}`}
+              onClick={toggleSingerMode}
+              title="Attribuer un ou plusieurs chanteurs à chaque ligne avec une couleur dédiée"
             >
-              {Math.round(fontScale * 100)}%
+              <Users size={16} /> Chanteurs
             </button>
             <button
               type="button"
-              className="seg-btn"
-              onClick={() => changeFontScale(0.15)}
-              disabled={fontScale >= 1.8}
+              className={`btn ${showPitch ? 'btn-active' : 'btn-ghost'}`}
+              onClick={() => setShowPitch((prev) => !prev)}
+              title="Vérifier la justesse de votre voix en direct"
             >
-              A+
+              <Activity size={16} /> Justesse
             </button>
           </div>
-          {wakeLockSupported && (
-            <button
-              type="button"
-              className={`btn ${keepAwake && wakeLockActive ? 'btn-active' : 'btn-ghost'}`}
-              onClick={() => setKeepAwake((prev) => !prev)}
-              title="Empêcher la mise en veille de l'écran pendant la répétition"
-            >
-              <Sun size={16} /> {keepAwake ? 'Écran actif' : 'Veille auto'}
-            </button>
-          )}
-          {hasMusic && lines.length > 0 && (
-            <>
-              <button
-                type="button"
-                className={`btn ${karaokeFollow && syncedCount > 0 ? 'btn-active' : 'btn-ghost'}`}
-                disabled={syncedCount === 0}
-                onClick={() => setKaraokeFollow((prev) => !prev)}
-                title="Défilement automatique des paroles avec la musique"
-              >
-                <Music size={16} /> Karaoké
-              </button>
-              <button
-                type="button"
-                className={`btn ${syncMode ? 'btn-active' : 'btn-ghost'}`}
-                onClick={() => setSyncMode((prev) => !prev)}
-                title="Synchroniser chaque ligne avec la piste audio"
-              >
-                <Clock size={16} /> Synchroniser ({syncedCount}/{lines.length})
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            className={`btn ${showRecorder ? 'btn-active' : 'btn-ghost'}`}
-            onClick={() => setShowRecorder((prev) => !prev)}
-            title="S'enregistrer au micro et sauvegarder ses prises"
-          >
-            <Mic size={16} /> Enregistrer
-            {recordings.length > 0 ? ` (${recordings.length})` : ''}
-          </button>
-          <button
-            type="button"
-            className={`btn ${annotateMode ? 'btn-active' : 'btn-ghost'}`}
-            onClick={toggleAnnotateMode}
-            title="Poser des symboles colorés sous des mots (respirer, monter la voix…)"
-          >
-            <Tag size={16} /> Annoter
-          </button>
-          <button
-            type="button"
-            className={`btn ${showPitch ? 'btn-active' : 'btn-ghost'}`}
-            onClick={() => setShowPitch((prev) => !prev)}
-            title="Vérifier la justesse de votre voix en direct"
-          >
-            <Activity size={16} /> Justesse
-          </button>
-        </div>
         </div>
       </header>
       {ttsSupported && showTtsSettings && (
@@ -767,7 +902,6 @@ export function DialogueStudio({
           </section>
         </div>
       )}
-      
 
       {audioFile && (
         <div className="pbo-wrapper">
@@ -884,15 +1018,33 @@ export function DialogueStudio({
               isUpcoming && upcomingCue
                 ? Math.max(1, Math.ceil(upcomingCue.remaining))
                 : null;
+            const lineSingers = splitSingers(line.character);
+            const lineColors = lineSingers.map((s) =>
+              getSingerColor(singerColorMap, s),
+            );
+            const cardStyle = buildSingerCardStyle(lineColors);
+            const isRangeStart =
+              singerMode && rangeMode && rangeStartIndex === index;
 
             return (
               <article
                 key={line.id}
                 id={`line-${line.id}`}
-                className={`line-card ${isUser ? 'is-user' : 'is-partner'} ${
-                  isActive ? 'is-active' : ''
-                } ${isUpcoming ? 'is-upcoming' : ''}`}
-                onClick={() => setActiveIndex(index)}
+                className={`line-card has-singer-color ${
+                  isUser ? 'is-user' : 'is-partner'
+                } ${isActive ? 'is-active' : ''} ${
+                  isUpcoming ? 'is-upcoming' : ''
+                } ${singerMode ? 'is-paintable' : ''} ${
+                  isRangeStart ? 'is-range-start' : ''
+                }`}
+                style={cardStyle}
+                onClick={() => {
+                  if (singerMode) {
+                    handlePaintLine(line, index);
+                  } else {
+                    setActiveIndex(index);
+                  }
+                }}
               >
                 {isUpcoming && upcomingCue && (
                   <div className="upcoming-progress-track" aria-hidden="true">
@@ -903,14 +1055,36 @@ export function DialogueStudio({
                   </div>
                 )}
                 <div className="line-header">
-                  <span className={`char-badge ${isUser ? 'user' : 'partner'}`}>
-                    {line.character} {isUser ? '• VOUS' : ''}
+                  <span className="char-badge singer-badges">
+                    {lineSingers.map((singer, sIdx) => {
+                      const color = lineColors[sIdx];
+                      return (
+                        <Fragment key={singer}>
+                          {sIdx > 0 && <span className="singer-plus">+</span>}
+                          <span
+                            className="singer-tag"
+                            style={{ color: color.accent }}
+                          >
+                            <span
+                              className="singer-dot"
+                              style={{ background: color.accent }}
+                              aria-hidden="true"
+                            />
+                            {singer}
+                          </span>
+                        </Fragment>
+                      );
+                    })}
+                    {isUser && <span className="vous-pill">VOUS</span>}
+                    {isRangeStart && (
+                      <span className="range-start-pill">Début</span>
+                    )}
                   </span>
                   {isUpcoming && upcomingSeconds !== null && (
-                      <span className="upcoming-badge">
-                        Dans {upcomingSeconds} s
-                      </span>
-                    )}
+                    <span className="upcoming-badge">
+                      Dans {upcomingSeconds} s
+                    </span>
+                  )}
                   <div className="line-actions">
                     <button
                       type="button"
@@ -1030,6 +1204,18 @@ export function DialogueStudio({
                           </Fragment>
                         );
                       })
+                  ) : singerMode ? (
+                    line.text
+                      .split(/\s+/)
+                      .filter(Boolean)
+                      .map((word, wordIndex) => (
+                        <Fragment key={`${line.id}-${wordIndex}`}>
+                          <span className="word-cell">
+                            <span className="word">{word}</span>
+                            {renderSymbols(line, wordIndex)}
+                          </span>{' '}
+                        </Fragment>
+                      ))
                   ) : isUser ? (
                     maskLine(line.text, maskLevel).map((token, tokenIndex) => {
                       const key = `${line.id}-${tokenIndex}`;
@@ -1081,119 +1267,256 @@ export function DialogueStudio({
       </main>
 
       <div className="bottom-dock">
-      {annotateMode && (
-        <section className="annotation-palette" aria-label="Symboles">
-          <div className="annotation-palette-head">
-            <span className="annotation-palette-hint">
-              {selection
-                ? `${selection.words.length} mot${selection.words.length > 1 ? 's' : ''} sélectionné${selection.words.length > 1 ? 's' : ''}`
-                : 'Touchez un ou plusieurs mots du texte'}
-            </span>
-            <div className="annotation-palette-actions">
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={handleClearSymbols}
-                disabled={
-                  !selection ||
-                  !selection.words.some(
-                    (w) => (selectedLine?.annotations?.[String(w)] ?? []).length > 0,
-                  )
-                }
-              >
-                <Trash2 size={16} /> Effacer
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={toggleAnnotateMode}
-              >
-                <Check size={16} /> Terminé
-              </button>
-            </div>
-          </div>
-          <div className="annotation-grid">
-            {ANNOTATION_SYMBOLS.map((symbol) => {
-              const Icon = symbol.icon;
-              const isOn =
-                !!selection &&
-                selection.words.every((w) =>
-                  selectedLine?.annotations?.[String(w)]?.includes(symbol.id),
-                );
-              return (
+        {annotateMode && (
+          <section className="annotation-palette" aria-label="Symboles">
+            <div className="annotation-palette-head">
+              <span className="annotation-palette-hint">
+                {selection
+                  ? `${selection.words.length} mot${selection.words.length > 1 ? 's' : ''} sélectionné${selection.words.length > 1 ? 's' : ''}`
+                  : 'Touchez un ou plusieurs mots du texte'}
+              </span>
+              <div className="annotation-palette-actions">
                 <button
-                  key={symbol.id}
                   type="button"
-                  className={`symbol-btn ${isOn ? 'is-on' : ''}`}
-                  style={{ '--symbol-color': symbol.color } as CSSProperties}
-                  disabled={!selection}
-                  onClick={() => handleApplySymbol(symbol.id)}
-                  title={symbol.label}
-                  aria-pressed={isOn}
+                  className="btn btn-ghost"
+                  onClick={handleClearSymbols}
+                  disabled={
+                    !selection ||
+                    !selection.words.some(
+                      (w) =>
+                        (selectedLine?.annotations?.[String(w)] ?? []).length >
+                        0,
+                    )
+                  }
                 >
-                  <Icon size={22} strokeWidth={2.75} color={symbol.color} />
-                  <span>{symbol.short}</span>
+                  <Trash2 size={16} /> Effacer
                 </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
-      <footer className="bottom-nav">
-        <button
-          type="button"
-          className="btn btn-ghost btn-large nav-prev"
-          disabled={safeIndex === 0}
-          onClick={() => setActiveIndex((prev) => Math.max(prev - 1, 0))}
-          aria-label="Réplique précédente"
-        >
-          <ChevronLeft size={20} />
-          <span className="nav-label">Précédente</span>
-        </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={toggleAnnotateMode}
+                >
+                  <Check size={16} /> Terminé
+                </button>
+              </div>
+            </div>
+            <div className="annotation-grid">
+              {ANNOTATION_SYMBOLS.map((symbol) => {
+                const Icon = symbol.icon;
+                const isOn =
+                  !!selection &&
+                  selection.words.every((w) =>
+                    selectedLine?.annotations?.[String(w)]?.includes(symbol.id),
+                  );
+                return (
+                  <button
+                    key={symbol.id}
+                    type="button"
+                    className={`symbol-btn ${isOn ? 'is-on' : ''}`}
+                    style={{ '--symbol-color': symbol.color } as CSSProperties}
+                    disabled={!selection}
+                    onClick={() => handleApplySymbol(symbol.id)}
+                    title={symbol.label}
+                    aria-pressed={isOn}
+                  >
+                    <Icon size={22} strokeWidth={2.75} color={symbol.color} />
+                    <span>{symbol.short}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
-        <button
-          type="button"
-          className={`btn btn-ghost btn-large nav-playpause ${
-            isPlaybackActive ? 'is-playing' : ''
-          }`}
-          disabled={!canTogglePlayback}
-          onClick={handleTogglePlayback}
-          aria-label={
-            isPlaybackActive
-              ? 'Mettre en pause la lecture'
-              : hasMusic
-                ? 'Lancer la musique'
-                : 'Lire la réplique du partenaire'
-          }
-          title={
-            isPlaybackActive
-              ? 'Mettre en pause la lecture'
-              : hasMusic
-                ? 'Lancer la musique'
-                : 'Lire la réplique du partenaire'
-          }
-        >
-          {isPlaybackActive ? <Pause size={18} /> : <Play size={18} />}
-          <span>{isPlaybackActive ? 'Pause' : 'Lecture'}</span>
-        </button>
+        {singerMode && (
+          <section className="annotation-palette" aria-label="Qui chante ?">
+            <div className="annotation-palette-head">
+              <span className="annotation-palette-hint">{singerHint}</span>
+              <div className="annotation-palette-actions">
+                <div className="segmented singer-paint-mode">
+                  <button
+                    type="button"
+                    className={`seg-btn ${paintMode === 'replace' ? 'active' : ''}`}
+                    onClick={() => {
+                      setPaintMode('replace');
+                      setRangeStartIndex(null);
+                    }}
+                    title="Remplacer le chanteur de la ligne"
+                  >
+                    Remplacer
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${paintMode === 'multi' ? 'active' : ''}`}
+                    onClick={() => {
+                      setPaintMode('multi');
+                      setRangeStartIndex(null);
+                    }}
+                    title="Ajouter ou retirer ce chanteur sur la ligne (duo, chœur)"
+                  >
+                    + / − Multi
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className={`btn ${rangeMode ? 'btn-active' : 'btn-ghost'}`}
+                  onClick={() => {
+                    setRangeMode((prev) => !prev);
+                    setRangeStartIndex(null);
+                  }}
+                  title="Attribuer tout un passage en 2 clics (début puis fin)"
+                >
+                  {rangeMode ? 'Plage : ON' : 'Plage'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={toggleSingerMode}
+                >
+                  <Check size={16} /> Terminé
+                </button>
+              </div>
+            </div>
 
-        <span className="progress-text">
-          {visibleLines.length > 0 ? `${safeIndex + 1}/${visibleLines.length}` : '0/0'}
-        </span>
+            <div className="singer-palette-chips">
+              {allSingers.map((singer) => {
+                const color = getSingerColor(singerColorMap, singer);
+                const isSelected = singer === activeBrush;
+                const isMineRole = userRoles.includes(singer);
+                return (
+                  <button
+                    key={singer}
+                    type="button"
+                    className={`singer-chip ${isSelected ? 'is-selected' : ''}`}
+                    style={
+                      {
+                        '--singer-accent': color.accent,
+                        '--singer-chip-bg': `rgba(${color.rgb}, 0.22)`,
+                      } as CSSProperties
+                    }
+                    onClick={() => {
+                      setBrushSinger(singer);
+                      setRangeStartIndex(null);
+                    }}
+                  >
+                    <span
+                      className="singer-dot"
+                      style={{ background: color.accent }}
+                      aria-hidden="true"
+                    />
+                    <span>{singer}</span>
+                    {isMineRole && <span className="vous-pill">VOUS</span>}
+                  </button>
+                );
+              })}
+              {!allSingers.includes('TOUS') && (
+                <button
+                  type="button"
+                  className="singer-chip is-quick-add"
+                  onClick={() => handleAddSinger('TOUS')}
+                  title="Ajouter le groupe TOUS pour les refrains en chœur"
+                >
+                  <Plus size={14} /> TOUS
+                </button>
+              )}
+            </div>
 
-        <button
-          type="button"
-          className="btn btn-primary btn-large nav-next"
-          disabled={safeIndex >= visibleLines.length - 1}
-          onClick={() =>
-            setActiveIndex((prev) => Math.min(prev + 1, visibleLines.length - 1))
-          }
-        >
-          Suivante
-          <span className="nav-hint">{hasMusic ? ' (→)' : ' (Espace)'}</span>
-          <ChevronRight size={20} />
-        </button>
-      </footer>
+            <div className="singer-palette-tools">
+              <button
+                type="button"
+                className={`mine-btn ${userRoles.includes(activeBrush) ? 'is-on' : ''}`}
+                aria-pressed={userRoles.includes(activeBrush)}
+                onClick={() => onToggleRole(activeBrush)}
+                title="Indiquer si vous chantez les lignes de ce chanteur"
+              >
+                <User size={15} /> Je chante : {activeBrush}
+              </button>
+
+              <form
+                className="singer-add-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleAddSinger(newSingerName);
+                }}
+              >
+                <input
+                  type="text"
+                  className="singer-add-input"
+                  placeholder="Ajouter un chanteur…"
+                  value={newSingerName}
+                  onChange={(e) => setNewSingerName(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="btn btn-ghost singer-add-btn"
+                  disabled={!newSingerName.trim()}
+                >
+                  <Plus size={16} /> Ajouter
+                </button>
+              </form>
+            </div>
+          </section>
+        )}
+
+        <footer className="bottom-nav">
+          <button
+            type="button"
+            className="btn btn-ghost btn-large nav-prev"
+            disabled={safeIndex === 0}
+            onClick={() => setActiveIndex((prev) => Math.max(prev - 1, 0))}
+            aria-label="Réplique précédente"
+          >
+            <ChevronLeft size={20} />
+            <span className="nav-label">Précédente</span>
+          </button>
+
+          <button
+            type="button"
+            className={`btn btn-ghost btn-large nav-playpause ${
+              isPlaybackActive ? 'is-playing' : ''
+            }`}
+            disabled={!canTogglePlayback}
+            onClick={handleTogglePlayback}
+            aria-label={
+              isPlaybackActive
+                ? 'Mettre en pause la lecture'
+                : hasMusic
+                  ? 'Lancer la musique'
+                  : 'Lire la réplique du partenaire'
+            }
+            title={
+              isPlaybackActive
+                ? 'Mettre en pause la lecture'
+                : hasMusic
+                  ? 'Lancer la musique'
+                  : 'Lire la réplique du partenaire'
+            }
+          >
+            {isPlaybackActive ? <Pause size={18} /> : <Play size={18} />}
+            <span>{isPlaybackActive ? 'Pause' : 'Lecture'}</span>
+          </button>
+
+          <span className="progress-text">
+            {visibleLines.length > 0
+              ? `${safeIndex + 1}/${visibleLines.length}`
+              : '0/0'}
+          </span>
+
+          <button
+            type="button"
+            className="btn btn-primary btn-large nav-next"
+            disabled={safeIndex >= visibleLines.length - 1}
+            onClick={() =>
+              setActiveIndex((prev) =>
+                Math.min(prev + 1, visibleLines.length - 1),
+              )
+            }
+          >
+            Suivante
+            <span className="nav-hint">{hasMusic ? ' (→)' : ' (Espace)'}</span>
+            <ChevronRight size={20} />
+          </button>
+        </footer>
       </div>
     </div>
   );

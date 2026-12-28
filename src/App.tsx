@@ -17,6 +17,7 @@ import { DialogueStudio } from './components/DialogueStudio';
 import { SceneLibrary } from './components/SceneLibrary';
 import { extractYouTubeId } from './utils/youtube';
 import { exportScenesToJson, parseScenesBackup } from './utils/sceneBackup';
+import { joinSingers, splitSingers } from './utils/roles';
 import type { LineAnnotations, ScriptLine } from './types/script';
 
 const SAMPLE_SCRIPT = `JULIEN : Tu crois vraiment qu'on peut repartir de zéro ? (il s'approche lentement)
@@ -173,9 +174,14 @@ export function App() {
       userRoles: scene.userRoles.includes(character)
         ? scene.userRoles.filter((role) => role !== character)
         : [...scene.userRoles, character],
-      // Changer un rôle remet à zéro les réglages « Moi » de ce personnage
+      // Changer un rôle remet à zéro les réglages « Moi » des lignes qui impliquent ce chanteur
       lines: scene.lines.map((line) => {
-        if (line.character !== character || line.mine === undefined) return line;
+        if (
+          line.mine === undefined ||
+          !splitSingers(line.character).includes(character)
+        ) {
+          return line;
+        }
         const { mine: _mine, ...rest } = line;
         void _mine;
         return rest;
@@ -232,7 +238,7 @@ export function App() {
     const hasMusic =
       audioFile !== null || extractYouTubeId(activeScene.youtubeUrl) !== null;
     const detectedRoles = Array.from(
-      new Set(parsedLines.map((l) => l.character)),
+      new Set(parsedLines.flatMap((l) => splitSingers(l.character))),
     );
     const hasSelectedRole = detectedRoles.some((role) =>
       activeScene.userRoles.includes(role),
@@ -258,6 +264,7 @@ export function App() {
       ),
     }));
   };
+
   const handleSetLineMine = (lineId: number, mine: boolean | undefined) => {
     updateActiveScene((scene) => ({
       ...scene,
@@ -272,6 +279,38 @@ export function App() {
       }),
     }));
   };
+
+  const handleAssignSingers = (
+    updates: { lineId: number; character: string }[],
+  ) => {
+    if (updates.length === 0) return;
+    const byId = new Map(
+      updates
+        .map(
+          (u) => [u.lineId, joinSingers(splitSingers(u.character))] as const,
+        )
+        .filter(([, char]) => char !== ''),
+    );
+    if (byId.size === 0) return;
+
+    updateActiveScene((scene) => {
+      const nextLines = scene.lines.map((line) => {
+        const nextChar = byId.get(line.id);
+        if (!nextChar) return line;
+        const { mine: _mine, ...rest } = line;
+        void _mine;
+        return { ...rest, character: nextChar };
+      });
+      const rawText = nextLines
+        .map((line) => {
+          const dir = line.stageDirection ? ` (${line.stageDirection})` : '';
+          return `${line.character} : ${line.text}${dir}`;
+        })
+        .join('\n');
+      return { ...scene, lines: nextLines, rawText };
+    });
+  };
+
   const handleSetLineAnnotations = (
     lineId: number,
     annotations: LineAnnotations | undefined,
@@ -289,6 +328,7 @@ export function App() {
       }),
     }));
   };
+
   const handleSetLineTime = (lineId: number, startTime: number | undefined) => {
     updateActiveScene((scene) => ({
       ...scene,
@@ -337,6 +377,7 @@ export function App() {
       audioFileName: hasUrl ? undefined : scene.audioFileName,
     }));
   };
+
   const handleAddBookmark = (bookmark: Omit<SongBookmark, 'id'>) => {
     const nextBookmark: SongBookmark = {
       ...bookmark,
@@ -354,6 +395,7 @@ export function App() {
       bookmarks: (scene.bookmarks ?? []).filter((b) => b.id !== bookmarkId),
     }));
   };
+
   const handleAddRecording = async (
     recording: SavedRecording,
     blob: Blob,
@@ -380,6 +422,7 @@ export function App() {
       recordings: (scene.recordings ?? []).filter((r) => r.id !== recordingId),
     }));
   };
+
   const handleExportActiveScene = () => {
     exportScenesToJson([activeScene], activeScene.title || 'singora-scene');
     setBackupFeedback({
@@ -442,27 +485,29 @@ export function App() {
     return (
       <>
         {storageBanner}
-      <DialogueStudio
-        lines={activeScene.lines}
-        userRoles={activeScene.userRoles}
-        audioFile={audioFile}
-        onRemoveAudio={() => handleAudioFileChange(null)}
-        youtubeVideoId={youtubeVideoId}
-        onRemoveYoutube={() => handleYoutubeUrlChange('')}
-        bookmarks={activeScene.bookmarks ?? []}
-        onAddBookmark={handleAddBookmark}
-        onDeleteBookmark={handleDeleteBookmark}
-        youtubeUrl={activeScene.youtubeUrl}
-        recordings={activeScene.recordings ?? []}
-        onAddRecording={handleAddRecording}
-        onDeleteRecording={handleDeleteRecording}
-        onToggleDifficult={handleToggleDifficult}
-        onSetLineMine={handleSetLineMine}
-        onSetLineAnnotations={handleSetLineAnnotations}
-        onSetLineTime={handleSetLineTime}
-        onClearLineTimes={handleClearLineTimes}
-        onBack={() => setView('import')}
-      />
+        <DialogueStudio
+          lines={activeScene.lines}
+          userRoles={activeScene.userRoles}
+          audioFile={audioFile}
+          onRemoveAudio={() => handleAudioFileChange(null)}
+          youtubeVideoId={youtubeVideoId}
+          onRemoveYoutube={() => handleYoutubeUrlChange('')}
+          bookmarks={activeScene.bookmarks ?? []}
+          onAddBookmark={handleAddBookmark}
+          onDeleteBookmark={handleDeleteBookmark}
+          youtubeUrl={activeScene.youtubeUrl}
+          recordings={activeScene.recordings ?? []}
+          onAddRecording={handleAddRecording}
+          onDeleteRecording={handleDeleteRecording}
+          onToggleDifficult={handleToggleDifficult}
+          onSetLineMine={handleSetLineMine}
+          onAssignSingers={handleAssignSingers}
+          onToggleRole={handleToggleRole}
+          onSetLineAnnotations={handleSetLineAnnotations}
+          onSetLineTime={handleSetLineTime}
+          onClearLineTimes={handleClearLineTimes}
+          onBack={() => setView('import')}
+        />
       </>
     );
   }
