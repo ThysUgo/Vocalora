@@ -17,6 +17,45 @@ interface ImportViewProps {
   onStartRehearsal: (lines: ScriptLine[]) => void;
 }
 
+const AUDIO_MIME_BY_EXT: Record<string, string> = {
+  mp3: 'audio/mpeg',
+  mpeg: 'audio/mpeg',
+  mpga: 'audio/mpeg',
+  mp2: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  mp4: 'audio/mp4',
+  aac: 'audio/aac',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  flac: 'audio/flac',
+  webm: 'audio/webm',
+  aif: 'audio/aiff',
+  aiff: 'audio/aiff',
+  opus: 'audio/opus',
+  '3gp': 'audio/3gpp',
+};
+
+async function normalizeAudioFile(file: File): Promise<File> {
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  const mappedMime = AUDIO_MIME_BY_EXT[ext];
+  const isAudioMime = file.type.startsWith('audio/');
+
+  if (!isAudioMime && !mappedMime) {
+    throw new Error(
+      `Format non reconnu (« ${file.name} »). Choisissez un fichier audio (MP3, MPEG, M4A, WAV, AAC…).`,
+    );
+  }
+
+  // Lit les octets immédiatement (fiabilise iCloud/Fichiers iOS) et corrige le type MIME (.mpeg -> audio/mpeg)
+  const mime = mappedMime ?? (file.type || 'audio/mpeg');
+  const buffer = await file.arrayBuffer();
+  return new File([buffer], file.name, {
+    type: mime,
+    lastModified: file.lastModified || Date.now(),
+  });
+}
+
 export function ImportView({
   rawText,
   onRawTextChange,
@@ -36,11 +75,30 @@ export function ImportView({
     audioFile !== null ||
     youtubeId !== null;
 
-  const handleAudioChange = (e: ChangeEvent<HTMLInputElement>) => {
+  const [isLoadingAudio, setIsLoadingAudio] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
+
+  const handleAudioChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] ?? null;
-    if (file) onAudioFileChange(file);
     e.target.value = '';
+    if (!file) return;
+
+    setIsLoadingAudio(true);
+    setAudioError(null);
+    try {
+      const normalized = await normalizeAudioFile(file);
+      onAudioFileChange(normalized);
+    } catch (err) {
+      setAudioError(
+        err instanceof Error
+          ? err.message
+          : "Impossible de lire ce fichier audio sur l'appareil.",
+      );
+    } finally {
+      setIsLoadingAudio(false);
+    }
   };
+
   const [isImportingPdf, setIsImportingPdf] = useState(false);
   const [pdfStatus, setPdfStatus] = useState<string | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
@@ -162,15 +220,21 @@ export function ImportView({
           <span className="label">3. Piste audio (optionnel)</span>
           <label className="btn btn-ghost file-btn">
             <Upload size={16} />
-            {audioFile ? 'Changer de fichier' : 'Importer MP3 / WAV'}
+            {isLoadingAudio
+              ? 'Chargement…'
+              : audioFile
+                ? 'Changer de fichier'
+                : 'Importer un fichier audio'}
             <input
               type="file"
-              accept="audio/*"
+              className="sr-only"
               onChange={handleAudioChange}
-              hidden
+              disabled={isLoadingAudio}
             />
           </label>
         </div>
+
+        {audioError && <p className="yt-error">{audioError}</p>}
 
         {audioFile ? (
           <div className="audio-picked">
@@ -179,7 +243,10 @@ export function ImportView({
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={() => onAudioFileChange(null)}
+              onClick={() => {
+                setAudioError(null);
+                onAudioFileChange(null);
+              }}
               title="Retirer le fichier audio"
             >
               <X size={16} />
@@ -214,7 +281,7 @@ export function ImportView({
               <p className="yt-ready">Vidéo YouTube prête ({youtubeId})</p>
             ) : (
               <p className="muted">
-                Optionnel : importez un MP3/WAV ou collez un lien YouTube pour répéter avec la musique.
+                Optionnel : importez un fichier audio (MP3, MPEG, M4A, WAV) ou collez un lien YouTube.
               </p>
             )}
           </div>

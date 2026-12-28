@@ -40,6 +40,7 @@ export function PboPlayer({
 
   const [isReady, setIsReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
@@ -76,6 +77,7 @@ export function PboPlayer({
   useEffect(() => {
     onTimeUpdate?.(currentTime, isPlaying);
   }, [currentTime, isPlaying, onTimeUpdate]);
+
   useEffect(() => {
     if (
       !seekRequest ||
@@ -94,6 +96,11 @@ export function PboPlayer({
   useEffect(() => {
     if (!waveformRef.current) return;
 
+    let cancelled = false;
+    setIsReady(false);
+    setIsPlaying(false);
+    setAudioError(null);
+
     const url = URL.createObjectURL(audioFile);
     const ws = WaveSurfer.create({
       container: waveformRef.current,
@@ -106,13 +113,25 @@ export function PboPlayer({
 
     wsRef.current = ws;
 
+    const handleDecodeFailure = () => {
+      if (cancelled) return;
+      setIsReady(false);
+      setIsPlaying(false);
+      setAudioError(
+        "Ce navigateur (notamment iPhone/Safari) ne parvient pas à lire ce fichier. Essayez un fichier MP3, M4A ou WAV standard.",
+      );
+    };
+
     ws.on('ready', (trackDuration) => {
+      if (cancelled) return;
       setDuration(trackDuration);
       setCurrentTime(0);
+      setAudioError(null);
       setIsReady(true);
       ws.setPlaybackRate(1, true);
     });
 
+    ws.on('error', handleDecodeFailure);
     ws.on('play', () => setIsPlaying(true));
     ws.on('pause', () => setIsPlaying(false));
 
@@ -143,14 +162,16 @@ export function PboPlayer({
       }
     });
 
-    ws.load(url);
+    ws.load(url).catch(handleDecodeFailure);
 
     return () => {
+      cancelled = true;
       ws.destroy();
       wsRef.current = null;
       URL.revokeObjectURL(url);
     };
   }, [audioFile]);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -216,6 +237,7 @@ export function PboPlayer({
     );
     ws.setTime(next);
   };
+
   const handleJumpToBookmark = (bookmark: SongBookmark) => {
     const ws = wsRef.current;
     if (!ws || !isReady) return;
@@ -284,6 +306,8 @@ export function PboPlayer({
           </div>
         )}
       </div>
+
+      {audioError && <p className="yt-error">{audioError}</p>}
 
       <div className="pbo-controls">
         <div className="btn-row">
