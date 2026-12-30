@@ -426,18 +426,6 @@ export function App() {
     }));
   };
 
-  const handleUpdatePitchGuide = (
-    guideId: string,
-    updates: Partial<Pick<PitchGuide, 'label' | 'offsetSec' | 'transposeSemitones'>>,
-  ) => {
-    updateActiveScene((scene) => ({
-      ...scene,
-      pitchGuides: (scene.pitchGuides ?? []).map((g) =>
-        g.id === guideId ? { ...g, ...updates } : g,
-      ),
-    }));
-  };
-
   const handleDeletePitchGuide = (guideId: string) => {
     updateActiveScene((scene) => ({
       ...scene,
@@ -546,7 +534,6 @@ export function App() {
           onDeleteBookmark={handleDeleteBookmark}
           pitchGuides={activeScene.pitchGuides ?? []}
           onAddPitchGuide={handleAddPitchGuide}
-          onUpdatePitchGuide={handleUpdatePitchGuide}
           onDeletePitchGuide={handleDeletePitchGuide}
           youtubeUrl={activeScene.youtubeUrl}
           recordings={activeScene.recordings ?? []}

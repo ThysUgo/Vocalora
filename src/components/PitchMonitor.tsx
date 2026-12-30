@@ -1,168 +1,35 @@
 import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, RotateCcw, Square, Upload, X } from 'lucide-react';
+import {
+  Activity,
+  ChevronDown,
+  ChevronUp,
+  Music,
+  RotateCcw,
+  Square,
+  Upload,
+  X,
+} from 'lucide-react';
 import { usePitchDetector } from '../hooks/usePitchDetector';
+import {
+  VOICE_RANGES,
+  comparePitchToTarget,
+  extractPitchGuideFromAudio,
+  findActiveGuideNote,
+  foldMidiToTarget,
+  type VoiceRangeId,
+} from '../utils/pitchAnalysis';
 import type { PitchGuide } from '../utils/storage';
-
-export type VoiceRangeId =
-  | 'auto'
-  | 'bass'
-  | 'baritone'
-  | 'tenor'
-  | 'alto'
-  | 'mezzo-soprano'
-  | 'soprano';
-
-export const VOICE_RANGES: { id: VoiceRangeId; label: string }[] = [
-  { id: 'auto', label: 'Automatique' },
-  { id: 'bass', label: 'Basse' },
-  { id: 'baritone', label: 'Baryton' },
-  { id: 'tenor', label: 'Ténor' },
-  { id: 'alto', label: 'Alto' },
-  { id: 'mezzo-soprano', label: 'Mezzo-soprano' },
-  { id: 'soprano', label: 'Soprano' },
-];
-
-function comparePitchToTarget(
-  pitchMidi: number,
-  targetMidi: number,
-  ignoreOctave: boolean,
-): {
-  verdict: 'in-tune' | 'close' | 'off';
-  diffCents: number;
-} {
-  let diff = pitchMidi - targetMidi;
-  if (ignoreOctave) diff -= 12 * Math.round(diff / 12);
-  const diffCents = Math.round(diff * 100);
-  const cents = Math.abs(diffCents);
-  return {
-    verdict: cents <= 25 ? 'in-tune' : cents <= 50 ? 'close' : 'off',
-    diffCents,
-  };
-}
-
-function foldMidiToTarget(pitchMidi: number, targetMidi: number): number {
-  return pitchMidi - 12 * Math.round((pitchMidi - targetMidi) / 12);
-}
-
-function findActiveGuideNote(
-  notes: PitchGuide['notes'],
-  time: number,
-): PitchGuide['notes'][number] | null {
-  return notes.find((note) => time >= note.start && time <= note.end) ?? null;
-}
-
-async function extractPitchGuideFromAudio(
-  file: Blob,
-  options: { label: string; range: VoiceRangeId },
-): Promise<PitchGuide> {
-  const AudioContextClass =
-    window.AudioContext ??
-    (window as typeof window & { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
-  if (!AudioContextClass) {
-    throw new Error('Analyse audio non prise en charge par ce navigateur.');
-  }
-
-  const context = new AudioContextClass();
-  try {
-    const buffer = await context.decodeAudioData(await file.arrayBuffer());
-    const channel = buffer.getChannelData(0);
-    const sampleRate = buffer.sampleRate;
-    const frameSize = 2048;
-    const hopSize = 1024;
-
-    const frequencyAtFrame = (start: number): number | null => {
-      let rms = 0;
-      for (let i = 0; i < frameSize; i++) {
-        const value = channel[start + i] ?? 0;
-        rms += value * value;
-      }
-      rms = Math.sqrt(rms / frameSize);
-      if (rms < 0.012) return null;
-
-      let bestOffset = -1;
-      let bestCorrelation = 0;
-      for (let offset = 42; offset <= Math.min(1000, frameSize / 2); offset++) {
-        let correlation = 0;
-        let normA = 0;
-        let normB = 0;
-        for (let i = 0; i < frameSize - offset; i++) {
-          const a = channel[start + i] ?? 0;
-          const b = channel[start + i + offset] ?? 0;
-          correlation += a * b;
-          normA += a * a;
-          normB += b * b;
-        }
-        const score = correlation / Math.sqrt(normA * normB || 1);
-        if (score > bestCorrelation) {
-          bestCorrelation = score;
-          bestOffset = offset;
-        }
-      }
-      if (bestOffset < 0 || bestCorrelation < 0.75) return null;
-      return sampleRate / bestOffset;
-    };
-
-    const raw: { start: number; end: number; midi: number }[] = [];
-    let current: { start: number; end: number; midi: number } | null = null;
-
-    for (let start = 0; start + frameSize <= channel.length; start += hopSize) {
-      const frequency = frequencyAtFrame(start);
-      const time = start / sampleRate;
-      const midi = frequency
-        ? 69 + 12 * Math.log2(Math.max(20, frequency) / 440)
-        : null;
-
-      if (midi === null || midi < 36 || midi > 96) {
-        if (current) {
-          raw.push(current);
-          current = null;
-        }
-        continue;
-      }
-
-      const rounded = Math.round(midi);
-      if (current && Math.abs(current.midi - rounded) <= 1) {
-        current.end = time + frameSize / sampleRate;
-      } else {
-        if (current) raw.push(current);
-        current = { start: time, end: time + frameSize / sampleRate, midi: rounded };
-      }
-    }
-    if (current) raw.push(current);
-
-    const notes = raw
-      .filter((note) => note.end - note.start >= 0.08)
-      .map((note) => ({ ...note })) as PitchGuide['notes'];
-
-    if (notes.length === 0) {
-      throw new Error('Aucune note chantée détectée dans ce fichier.');
-    }
-
-    return {
-      id: crypto.randomUUID?.() ?? `guide-${Date.now()}`,
-      label: options.label.trim() || 'Guide vocal',
-      offsetSec: 0,
-      transposeSemitones: 0,
-      notes,
-    } as PitchGuide;
-  } finally {
-    await context.close();
-  }
-}
-
-export type PitchGuideUpdate = Partial<
-  Pick<PitchGuide, 'label' | 'offsetSec' | 'transposeSemitones'>
->;
 
 interface PitchMonitorProps {
   hasMusic: boolean;
+  audioFile: File | null;
   audioTime: number;
   audioPlaying: boolean;
   pitchGuides: PitchGuide[];
   onAddPitchGuide: (guide: PitchGuide) => void;
-  onUpdatePitchGuide: (id: string, updates: PitchGuideUpdate) => void;
   onDeletePitchGuide: (id: string) => void;
+  isCompact: boolean;
+  onToggleCompact: () => void;
 }
 
 interface TrailPoint {
@@ -192,11 +59,11 @@ const MINOR_INTERVALS = new Set([0, 2, 3, 5, 7, 8, 10]);
 const CURVE_SLOTS = 80;
 const SVG_W = 420;
 const SVG_H = 148;
-const KARAOKE_H = 172;
+const KARAOKE_H = 152;
 const PAD_LEFT = 40;
 const PAD_RIGHT = 10;
-const PAD_TOP = 14;
-const PAD_BOTTOM = 14;
+const PAD_TOP = 12;
+const PAD_BOTTOM = 12;
 
 const WINDOW_PAST_SEC = 1.5;
 const WINDOW_FUTURE_SEC = 3.5;
@@ -229,12 +96,14 @@ function verdictColor(verdict: 'in-tune' | 'close' | 'off'): string {
 
 export function PitchMonitor({
   hasMusic,
+  audioFile,
   audioTime,
   audioPlaying,
   pitchGuides,
   onAddPitchGuide,
-  onUpdatePitchGuide,
   onDeletePitchGuide,
+  isCompact,
+  onToggleCompact,
 }: PitchMonitorProps) {
   const {
     isSupported,
@@ -272,14 +141,12 @@ export function PitchMonitor({
       ? (pitchGuides.find((g) => g.id === selectedGuideId) ?? null)
       : null;
 
-  const guideTime = activeGuide ? audioTime + activeGuide.offsetSec : 0;
-
   const resetKaraokeSession = () => {
     setTrail([]);
     setScore({ points: 0, total: 0 });
   };
 
-  // Suivi karaoké : remet à zéro si la musique rembobine (ex. redémarrage de boucle) et calcule le score
+  // Suivi karaoké : remet à zéro au rembobinage (ex. boucle A/B) et calcule le score
   useEffect(() => {
     const prev = prevAudioTimeRef.current;
     prevAudioTimeRef.current = audioTime;
@@ -298,11 +165,8 @@ export function PitchMonitor({
     if (now - lastSampleMsRef.current < 55) return;
     lastSampleMsRef.current = now;
 
-    const currentGuideTime = audioTime + activeGuide.offsetSec;
-    const targetNote = findActiveGuideNote(activeGuide.notes, currentGuideTime);
-    const targetMidi = targetNote
-      ? targetNote.midi + activeGuide.transposeSemitones
-      : null;
+    const targetNote = findActiveGuideNote(activeGuide.notes, audioTime);
+    const targetMidi = targetNote ? targetNote.midi : null;
 
     const verdict: 'in-tune' | 'close' | 'off' =
       targetMidi !== null
@@ -315,15 +179,15 @@ export function PitchMonitor({
         : pitch.midiFloat;
 
     setTrail((prevTrail) => {
-      const minKeep = currentGuideTime - WINDOW_PAST_SEC - 0.5;
+      const minKeep = audioTime - WINDOW_PAST_SEC - 0.5;
       const next = prevTrail.filter(
-        (p) => p.time >= minKeep && p.time <= currentGuideTime + 0.5,
+        (p) => p.time >= minKeep && p.time <= audioTime + 0.5,
       );
-      next.push({ time: currentGuideTime, midi: plottedMidi, verdict });
+      next.push({ time: audioTime, midi: plottedMidi, verdict });
       return next.length > 180 ? next.slice(next.length - 180) : next;
     });
 
-    if (targetNote && currentGuideTime - targetNote.start >= ATTACK_GRACE_SEC) {
+    if (targetNote && audioTime - targetNote.start >= ATTACK_GRACE_SEC) {
       const gain = verdict === 'in-tune' ? 1 : verdict === 'close' ? 0.5 : 0;
       setScore((prevScore) => ({
         points: prevScore.points + gain,
@@ -332,11 +196,7 @@ export function PitchMonitor({
     }
   }, [activeGuide, audioTime, audioPlaying, isListening, pitch, ignoreOctave]);
 
-  const handleImportGuide = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] ?? null;
-    e.target.value = '';
-    if (!file) return;
-
+  const analyzeGuideFile = async (file: File) => {
     setIsAnalyzing(true);
     setGuideError(null);
     try {
@@ -359,13 +219,22 @@ export function PitchMonitor({
     }
   };
 
+  const handleImportGuide = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    e.target.value = '';
+    if (!file) return;
+    await analyzeGuideFile(file);
+  };
+
+  const handleUseCurrentMusic = async () => {
+    if (!audioFile || isAnalyzing) return;
+    await analyzeGuideFile(audioFile);
+  };
+
   const activeTargetNote = activeGuide
-    ? findActiveGuideNote(activeGuide.notes, guideTime)
+    ? findActiveGuideNote(activeGuide.notes, audioTime)
     : null;
-  const activeTargetMidi =
-    activeGuide && activeTargetNote
-      ? activeTargetNote.midi + activeGuide.transposeSemitones
-      : null;
+  const activeTargetMidi = activeTargetNote ? activeTargetNote.midi : null;
 
   const targetComparison =
     pitch && activeTargetMidi !== null
@@ -500,9 +369,8 @@ export function PitchMonitor({
     const plotW = SVG_W - PAD_LEFT - PAD_RIGHT;
     const plotH = KARAOKE_H - PAD_TOP - PAD_BOTTOM;
     const totalWindow = WINDOW_PAST_SEC + WINDOW_FUTURE_SEC;
-    const winStart = guideTime - WINDOW_PAST_SEC;
-    const winEnd = guideTime + WINDOW_FUTURE_SEC;
-    const transpose = activeGuide.transposeSemitones;
+    const winStart = audioTime - WINDOW_PAST_SEC;
+    const winEnd = audioTime + WINDOW_FUTURE_SEC;
 
     const visibleNotes = activeGuide.notes.filter(
       (n) => n.end >= winStart && n.start <= winEnd,
@@ -514,12 +382,11 @@ export function PitchMonitor({
     let rawMin = 57;
     let rawMax = 69;
     if (rangeSource.length > 0) {
-      rawMin = rangeSource[0].midi + transpose;
+      rawMin = rangeSource[0].midi;
       rawMax = rawMin;
       for (const n of rangeSource) {
-        const m = n.midi + transpose;
-        if (m < rawMin) rawMin = m;
-        if (m > rawMax) rawMax = m;
+        if (n.midi < rawMin) rawMin = n.midi;
+        if (n.midi > rawMax) rawMax = n.midi;
       }
     }
 
@@ -534,7 +401,7 @@ export function PitchMonitor({
       PAD_LEFT + ((t - winStart) / totalWindow) * plotW;
     const yForMidi = (midi: number) =>
       PAD_TOP + ((maxMidi - midi) / span) * plotH;
-    const nowX = xForTime(guideTime);
+    const nowX = xForTime(audioTime);
     const barHeight = Math.max(8, Math.min(16, (plotH / span) * 0.72));
 
     const gridLines: {
@@ -555,15 +422,14 @@ export function PitchMonitor({
     const bars = visibleNotes.map((note, idx) => {
       const x1 = Math.max(PAD_LEFT, xForTime(note.start));
       const x2 = Math.min(SVG_W - PAD_RIGHT, xForTime(note.end));
-      const midi = note.midi + transpose;
-      const isCurrent = guideTime >= note.start && guideTime <= note.end;
+      const isCurrent = audioTime >= note.start && audioTime <= note.end;
       return {
         key: `${note.start}-${idx}`,
         x: x1,
         width: Math.max(3, x2 - x1),
-        y: yForMidi(midi) - barHeight / 2,
+        y: yForMidi(note.midi) - barHeight / 2,
         height: barHeight,
-        label: midiToLabelFr(midi),
+        label: midiToLabelFr(note.midi),
         isCurrent,
       };
     });
@@ -611,7 +477,7 @@ export function PitchMonitor({
     }
 
     return { gridLines, bars, nowX, trailSegments, liveDot };
-  }, [activeGuide, guideTime, trail]);
+  }, [activeGuide, audioTime, trail]);
 
   const scaleLabel =
     scaleRoot !== null
@@ -620,6 +486,258 @@ export function PitchMonitor({
 
   const scorePercent =
     score.total > 0 ? Math.round((score.points / score.total) * 100) : null;
+
+  const scoreClass =
+    scorePercent === null
+      ? ''
+      : scorePercent >= 75
+        ? 'is-good'
+        : scorePercent >= 50
+          ? 'is-mid'
+          : 'is-low';
+
+  const renderKaraokeBoard = () => {
+    if (!karaokeChart) return null;
+    return (
+      <div className="pitch-curve-box">
+        {!isCompact && (
+          <div className="pitch-curve-header">
+            <span className="muted">
+              {activeTargetMidi !== null
+                ? `Note cible : ${midiToLabelFr(activeTargetMidi)}`
+                : hasMusic && !audioPlaying
+                  ? 'Lancez la musique pour faire défiler les notes cibles'
+                  : 'Silence / passage instrumental'}
+            </span>
+            <span className="muted">
+              {isListening ? 'Micro actif' : 'Activez le micro pour noter'}
+            </span>
+          </div>
+        )}
+
+        <svg
+          className="pitch-curve-svg karaoke-svg"
+          viewBox={`0 0 ${SVG_W} ${KARAOKE_H}`}
+          role="img"
+          aria-label="Guide karaoké et courbe de votre voix"
+        >
+          {karaokeChart.gridLines.map((line) => (
+            <g key={line.midi}>
+              <line
+                x1={PAD_LEFT}
+                y1={line.y}
+                x2={SVG_W - PAD_RIGHT}
+                y2={line.y}
+                stroke="rgba(148, 163, 184, 0.16)"
+                strokeWidth={1}
+              />
+              {line.showLabel && (
+                <text
+                  x={PAD_LEFT - 6}
+                  y={line.y + 3}
+                  textAnchor="end"
+                  fill="rgba(148, 163, 184, 0.85)"
+                  fontSize="10"
+                >
+                  {line.label}
+                </text>
+              )}
+            </g>
+          ))}
+
+          {karaokeChart.bars.map((bar) => (
+            <g key={bar.key}>
+              <rect
+                x={bar.x}
+                y={bar.y}
+                width={bar.width}
+                height={bar.height}
+                rx={4}
+                fill={
+                  bar.isCurrent
+                    ? 'rgba(59, 130, 246, 0.55)'
+                    : 'rgba(99, 102, 241, 0.28)'
+                }
+                stroke={bar.isCurrent ? '#93c5fd' : '#818cf8'}
+                strokeWidth={bar.isCurrent ? 1.6 : 1}
+              />
+              {bar.width >= 26 && (
+                <text
+                  x={bar.x + 5}
+                  y={bar.y + bar.height / 2 + 3}
+                  fill="#e2e8f0"
+                  fontSize="9"
+                  fontWeight="600"
+                >
+                  {bar.label}
+                </text>
+              )}
+            </g>
+          ))}
+
+          <line
+            x1={karaokeChart.nowX}
+            y1={PAD_TOP}
+            x2={karaokeChart.nowX}
+            y2={KARAOKE_H - PAD_BOTTOM}
+            stroke="rgba(248, 250, 252, 0.75)"
+            strokeWidth={1.5}
+            strokeDasharray="4 3"
+          />
+
+          {karaokeChart.trailSegments.map((seg) => (
+            <line
+              key={seg.key}
+              x1={seg.x1}
+              y1={seg.y1}
+              x2={seg.x2}
+              y2={seg.y2}
+              stroke={seg.color}
+              strokeWidth={3}
+              strokeLinecap="round"
+            />
+          ))}
+
+          {karaokeChart.liveDot && (
+            <circle
+              cx={karaokeChart.liveDot.x}
+              cy={karaokeChart.liveDot.y}
+              r={4.5}
+              fill={karaokeChart.liveDot.color}
+            />
+          )}
+        </svg>
+      </div>
+    );
+  };
+
+  const renderFreeBoard = () => (
+    <div className="pitch-curve-box">
+      {!isCompact && (
+        <div className="pitch-curve-header">
+          <span className="muted">
+            {isListening
+              ? 'Courbe de hauteur (4 s)'
+              : 'Activez le micro pour afficher votre courbe'}
+          </span>
+          {scaleLabel && <span className="muted">Repères : {scaleLabel}</span>}
+        </div>
+      )}
+      <svg
+        className="pitch-curve-svg"
+        viewBox={`0 0 ${SVG_W} ${SVG_H}`}
+        role="img"
+        aria-label="Courbe de hauteur vocale en temps réel"
+      >
+        {chart.gridLines.map((line) => (
+          <g key={line.midi}>
+            <line
+              x1={PAD_LEFT}
+              y1={line.y}
+              x2={SVG_W - PAD_RIGHT}
+              y2={line.y}
+              stroke={
+                line.inScale
+                  ? 'rgba(148, 163, 184, 0.28)'
+                  : 'rgba(148, 163, 184, 0.1)'
+              }
+              strokeDasharray={line.inScale ? undefined : '3 4'}
+              strokeWidth={1}
+            />
+            {line.showLabel && (
+              <text
+                x={PAD_LEFT - 6}
+                y={line.y + 3}
+                textAnchor="end"
+                fill="rgba(148, 163, 184, 0.85)"
+                fontSize="10"
+              >
+                {line.label}
+              </text>
+            )}
+          </g>
+        ))}
+
+        {chart.segments.map((seg) => (
+          <line
+            key={seg.key}
+            x1={seg.x1}
+            y1={seg.y1}
+            x2={seg.x2}
+            y2={seg.y2}
+            stroke={seg.color}
+            strokeWidth={2.8}
+            strokeLinecap="round"
+          />
+        ))}
+
+        {chart.lastDot && (
+          <circle
+            cx={chart.lastDot.x}
+            cy={chart.lastDot.y}
+            r={4.2}
+            fill={chart.lastDot.color}
+          />
+        )}
+      </svg>
+    </div>
+  );
+
+  if (isCompact) {
+    return (
+      <section className="pitch-panel is-compact">
+        <div className="pitch-compact-bar">
+          <div className="pitch-compact-info">
+            <strong className="pitch-compact-title">
+              {activeGuide ? activeGuide.label : 'Accordeur'}
+            </strong>
+            {activeTargetMidi !== null ? (
+              <span className="pitch-compact-note">
+                Cible : {midiToLabelFr(activeTargetMidi)}
+              </span>
+            ) : pitch ? (
+              <span className="pitch-compact-note">
+                {pitch.noteFr}
+                {pitch.octave}
+              </span>
+            ) : null}
+            {activeGuide && (
+              <span className={`karaoke-score-pill is-compact ${scoreClass}`}>
+                {scorePercent !== null ? `${scorePercent} %` : '—'}
+              </span>
+            )}
+          </div>
+
+          <div className="pitch-compact-actions">
+            {isSupported && (
+              <button
+                type="button"
+                className={`btn guide-mini-btn ${
+                  isListening ? 'btn-active' : 'btn-primary'
+                }`}
+                onClick={isListening ? stopListening : startListening}
+              >
+                {isListening ? <Square size={14} /> : <Activity size={14} />}
+                {isListening ? 'Stop' : 'Micro'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost guide-mini-btn"
+              onClick={onToggleCompact}
+              aria-expanded={false}
+              title="Afficher les réglages de justesse"
+            >
+              Options <ChevronDown size={15} />
+            </button>
+          </div>
+        </div>
+
+        {error && <p className="yt-error">{error}</p>}
+        {activeGuide ? renderKaraokeBoard() : renderFreeBoard()}
+      </section>
+    );
+  }
 
   return (
     <section className="pitch-panel">
@@ -697,6 +815,16 @@ export function PitchMonitor({
               Analyse audio non prise en charge par ce navigateur.
             </span>
           )}
+
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={onToggleCompact}
+            aria-expanded={true}
+            title="Replier le menu et garder le tableau de notes visible"
+          >
+            Réduire <ChevronUp size={16} />
+          </button>
         </div>
       </div>
 
@@ -789,6 +917,19 @@ export function PitchMonitor({
               disabled={isAnalyzing}
             />
           </label>
+          <button
+            type="button"
+            className="btn btn-ghost guide-upload-btn"
+            disabled={!audioFile || isAnalyzing}
+            onClick={handleUseCurrentMusic}
+            title={
+              audioFile
+                ? `Extraire le guide vocal depuis « ${audioFile.name} »`
+                : 'Importez un fichier audio dans la scène pour utiliser cette option'
+            }
+          >
+            <Music size={15} /> Même musique
+          </button>
         </div>
 
         {guideError && <p className="yt-error">{guideError}</p>}
@@ -797,94 +938,23 @@ export function PitchMonitor({
       {activeGuide && karaokeChart && (
         <div className="karaoke-section">
           <div className="karaoke-controls-row">
-            <div className="btn-row">
-              <span className="muted guide-ctrl-label">Décalage :</span>
+            <div className="octave-option-group">
               <button
                 type="button"
-                className="btn btn-ghost guide-mini-btn"
-                onClick={() =>
-                  onUpdatePitchGuide(activeGuide.id, {
-                    offsetSec:
-                      Math.round((activeGuide.offsetSec - 0.1) * 10) / 10,
-                  })
-                }
+                className={`btn guide-mini-btn ${ignoreOctave ? 'btn-active' : 'btn-ghost'}`}
+                onClick={() => setIgnoreOctave((prev) => !prev)}
+                aria-pressed={ignoreOctave}
               >
-                -0,1 s
+                Octave libre : {ignoreOctave ? 'ON' : 'OFF'}
               </button>
-              <span className="guide-ctrl-val">
-                {activeGuide.offsetSec >= 0
-                  ? `+${activeGuide.offsetSec.toFixed(1)} s`
-                  : `${activeGuide.offsetSec.toFixed(1)} s`}
+              <span className="muted octave-hint">
+                Octave libre convient si la musique n'est pas spécifiquement
+                pour homme ou femme.
               </span>
-              <button
-                type="button"
-                className="btn btn-ghost guide-mini-btn"
-                onClick={() =>
-                  onUpdatePitchGuide(activeGuide.id, {
-                    offsetSec:
-                      Math.round((activeGuide.offsetSec + 0.1) * 10) / 10,
-                  })
-                }
-              >
-                +0,1 s
-              </button>
             </div>
 
             <div className="btn-row">
-              <span className="muted guide-ctrl-label">Transpo :</span>
-              <button
-                type="button"
-                className="btn btn-ghost guide-mini-btn"
-                disabled={activeGuide.transposeSemitones <= -12}
-                onClick={() =>
-                  onUpdatePitchGuide(activeGuide.id, {
-                    transposeSemitones: activeGuide.transposeSemitones - 1,
-                  })
-                }
-              >
-                -1
-              </button>
-              <span className="guide-ctrl-val">
-                {activeGuide.transposeSemitones > 0
-                  ? `+${activeGuide.transposeSemitones}`
-                  : activeGuide.transposeSemitones}{' '}
-                st
-              </span>
-              <button
-                type="button"
-                className="btn btn-ghost guide-mini-btn"
-                disabled={activeGuide.transposeSemitones >= 12}
-                onClick={() =>
-                  onUpdatePitchGuide(activeGuide.id, {
-                    transposeSemitones: activeGuide.transposeSemitones + 1,
-                  })
-                }
-              >
-                +1
-              </button>
-            </div>
-
-            <button
-              type="button"
-              className={`btn guide-mini-btn ${ignoreOctave ? 'btn-active' : 'btn-ghost'}`}
-              onClick={() => setIgnoreOctave((prev) => !prev)}
-              title="Permet de chanter à l'octave supérieure ou inférieure sans être compté faux"
-            >
-              Octave libre : {ignoreOctave ? 'ON' : 'OFF'}
-            </button>
-
-            <div className="btn-row">
-              <span
-                className={`karaoke-score-pill ${
-                  scorePercent === null
-                    ? ''
-                    : scorePercent >= 75
-                      ? 'is-good'
-                      : scorePercent >= 50
-                        ? 'is-mid'
-                        : 'is-low'
-                }`}
-              >
+              <span className={`karaoke-score-pill ${scoreClass}`}>
                 Justesse : {scorePercent !== null ? `${scorePercent} %` : '—'}
               </span>
               {score.total > 0 && (
@@ -900,113 +970,7 @@ export function PitchMonitor({
             </div>
           </div>
 
-          <div className="pitch-curve-box">
-            <div className="pitch-curve-header">
-              <span className="muted">
-                {activeTargetMidi !== null
-                  ? `Note cible : ${midiToLabelFr(activeTargetMidi)}`
-                  : hasMusic && !audioPlaying
-                    ? 'Lancez la musique pour faire défiler les notes cibles'
-                    : 'Silence / passage instrumental'}
-              </span>
-              <span className="muted">
-                {isListening ? 'Micro actif' : 'Activez le micro pour noter'}
-              </span>
-            </div>
-
-            <svg
-              className="pitch-curve-svg karaoke-svg"
-              viewBox={`0 0 ${SVG_W} ${KARAOKE_H}`}
-              role="img"
-              aria-label="Guide karaoké et courbe de votre voix"
-            >
-              {karaokeChart.gridLines.map((line) => (
-                <g key={line.midi}>
-                  <line
-                    x1={PAD_LEFT}
-                    y1={line.y}
-                    x2={SVG_W - PAD_RIGHT}
-                    y2={line.y}
-                    stroke="rgba(148, 163, 184, 0.16)"
-                    strokeWidth={1}
-                  />
-                  {line.showLabel && (
-                    <text
-                      x={PAD_LEFT - 6}
-                      y={line.y + 3}
-                      textAnchor="end"
-                      fill="rgba(148, 163, 184, 0.85)"
-                      fontSize="10"
-                    >
-                      {line.label}
-                    </text>
-                  )}
-                </g>
-              ))}
-
-              {karaokeChart.bars.map((bar) => (
-                <g key={bar.key}>
-                  <rect
-                    x={bar.x}
-                    y={bar.y}
-                    width={bar.width}
-                    height={bar.height}
-                    rx={4}
-                    fill={
-                      bar.isCurrent
-                        ? 'rgba(59, 130, 246, 0.55)'
-                        : 'rgba(99, 102, 241, 0.28)'
-                    }
-                    stroke={bar.isCurrent ? '#93c5fd' : '#818cf8'}
-                    strokeWidth={bar.isCurrent ? 1.6 : 1}
-                  />
-                  {bar.width >= 26 && (
-                    <text
-                      x={bar.x + 5}
-                      y={bar.y + bar.height / 2 + 3}
-                      fill="#e2e8f0"
-                      fontSize="9"
-                      fontWeight="600"
-                    >
-                      {bar.label}
-                    </text>
-                  )}
-                </g>
-              ))}
-
-              <line
-                x1={karaokeChart.nowX}
-                y1={PAD_TOP}
-                x2={karaokeChart.nowX}
-                y2={KARAOKE_H - PAD_BOTTOM}
-                stroke="rgba(248, 250, 252, 0.75)"
-                strokeWidth={1.5}
-                strokeDasharray="4 3"
-              />
-
-              {karaokeChart.trailSegments.map((seg) => (
-                <line
-                  key={seg.key}
-                  x1={seg.x1}
-                  y1={seg.y1}
-                  x2={seg.x2}
-                  y2={seg.y2}
-                  stroke={seg.color}
-                  strokeWidth={3}
-                  strokeLinecap="round"
-                />
-              ))}
-
-              {karaokeChart.liveDot && (
-                <circle
-                  cx={karaokeChart.liveDot.x}
-                  cy={karaokeChart.liveDot.y}
-                  r={4.5}
-                  fill={karaokeChart.liveDot.color}
-                />
-              )}
-            </svg>
-          </div>
+          {renderKaraokeBoard()}
         </div>
       )}
 
@@ -1079,73 +1043,7 @@ export function PitchMonitor({
             </div>
           </div>
 
-          {!activeGuide && (
-            <div className="pitch-curve-box">
-              <div className="pitch-curve-header">
-                <span className="muted">Courbe de hauteur (4 s)</span>
-                {scaleLabel && (
-                  <span className="muted">Repères : {scaleLabel}</span>
-                )}
-              </div>
-              <svg
-                className="pitch-curve-svg"
-                viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-                role="img"
-                aria-label="Courbe de hauteur vocale en temps réel"
-              >
-                {chart.gridLines.map((line) => (
-                  <g key={line.midi}>
-                    <line
-                      x1={PAD_LEFT}
-                      y1={line.y}
-                      x2={SVG_W - PAD_RIGHT}
-                      y2={line.y}
-                      stroke={
-                        line.inScale
-                          ? 'rgba(148, 163, 184, 0.28)'
-                          : 'rgba(148, 163, 184, 0.1)'
-                      }
-                      strokeDasharray={line.inScale ? undefined : '3 4'}
-                      strokeWidth={1}
-                    />
-                    {line.showLabel && (
-                      <text
-                        x={PAD_LEFT - 6}
-                        y={line.y + 3}
-                        textAnchor="end"
-                        fill="rgba(148, 163, 184, 0.85)"
-                        fontSize="10"
-                      >
-                        {line.label}
-                      </text>
-                    )}
-                  </g>
-                ))}
-
-                {chart.segments.map((seg) => (
-                  <line
-                    key={seg.key}
-                    x1={seg.x1}
-                    y1={seg.y1}
-                    x2={seg.x2}
-                    y2={seg.y2}
-                    stroke={seg.color}
-                    strokeWidth={2.8}
-                    strokeLinecap="round"
-                  />
-                ))}
-
-                {chart.lastDot && (
-                  <circle
-                    cx={chart.lastDot.x}
-                    cy={chart.lastDot.y}
-                    r={4.2}
-                    fill={chart.lastDot.color}
-                  />
-                )}
-              </svg>
-            </div>
-          )}
+          {!activeGuide && renderFreeBoard()}
         </>
       )}
     </section>
