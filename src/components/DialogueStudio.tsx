@@ -75,10 +75,6 @@ interface DialogueStudioProps {
   onDeleteBookmark: (id: string) => void;
   pitchGuides: PitchGuide[];
   onAddPitchGuide: (guide: PitchGuide) => void;
-  onUpdatePitchGuide: (
-    id: string,
-    updates: Partial<Pick<PitchGuide, 'label' | 'offsetSec' | 'transposeSemitones'>>,
-  ) => void;
   onDeletePitchGuide: (id: string) => void;
   youtubeUrl: string;
   recordings: SavedRecording[];
@@ -154,7 +150,6 @@ export function DialogueStudio({
   onDeleteBookmark,
   pitchGuides,
   onAddPitchGuide,
-  onUpdatePitchGuide,
   onDeletePitchGuide,
   youtubeUrl,
   recordings,
@@ -276,6 +271,11 @@ export function DialogueStudio({
   const [karaokeFollow, setKaraokeFollow] = useState(true);
   const [showRecorder, setShowRecorder] = useState(false);
   const [showPitch, setShowPitch] = useState(false);
+  const [isPitchCompact, setIsPitchCompact] = useState(false);
+  const toolbarRef = useRef<HTMLElement | null>(null);
+  const pitchWrapRef = useRef<HTMLDivElement | null>(null);
+  const [toolbarHeight, setToolbarHeight] = useState(64);
+  const [pitchHeight, setPitchHeight] = useState(0);
   const [seekRequest, setSeekRequest] = useState<{
     time: number;
     id: number;
@@ -607,12 +607,39 @@ export function DialogueStudio({
   }
 
   useEffect(() => {
+    const updateHeights = () => {
+      if (toolbarRef.current) {
+        setToolbarHeight(
+          Math.ceil(toolbarRef.current.getBoundingClientRect().height),
+        );
+      }
+      if (showPitch && isPitchCompact && pitchWrapRef.current) {
+        setPitchHeight(
+          Math.ceil(pitchWrapRef.current.getBoundingClientRect().height),
+        );
+      } else {
+        setPitchHeight(0);
+      }
+    };
+
+    updateHeights();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateHeights);
+    if (toolbarRef.current) observer.observe(toolbarRef.current);
+    if (pitchWrapRef.current) observer.observe(pitchWrapRef.current);
+    return () => observer.disconnect();
+  }, [showPitch, isPitchCompact]);
+
+  useEffect(() => {
     const current = visibleLines[safeIndex];
     if (!current) return;
     document
       .getElementById(`line-${current.id}`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [safeIndex, visibleLines]);
+      ?.scrollIntoView({
+        behavior: 'smooth',
+        block: showPitch && isPitchCompact ? 'start' : 'center',
+      });
+  }, [safeIndex, visibleLines, showPitch, isPitchCompact]);
 
   const currentLineId = currentLine?.id;
   const currentLineText = currentLine?.text;
@@ -681,9 +708,19 @@ export function DialogueStudio({
       ? `Touchez une ligne pour ajouter ou retirer ${activeBrush}`
       : `Touchez une ligne pour l'attribuer à ${activeBrush}`;
 
+  const isStickyPitch = showPitch && isPitchCompact;
+
   return (
-    <div className="studio-layout">
-      <header className="toolbar">
+    <div
+      className={`studio-layout ${isStickyPitch ? 'has-sticky-pitch' : ''}`}
+      style={
+        {
+          '--toolbar-h': `${toolbarHeight}px`,
+          '--pitch-h': `${pitchHeight}px`,
+        } as CSSProperties
+      }
+    >
+      <header ref={toolbarRef} className="toolbar">
         <button type="button" className="btn btn-ghost" onClick={onBack}>
           <ArrowLeft size={18} /> Texte
         </button>
@@ -867,7 +904,14 @@ export function DialogueStudio({
             <button
               type="button"
               className={`btn ${showPitch ? 'btn-active' : 'btn-ghost'}`}
-              onClick={() => setShowPitch((prev) => !prev)}
+              onClick={() => {
+                setShowPitch((prev) => {
+                  const next = !prev;
+                  if (!next) setIsPitchCompact(false);
+                  return next;
+                });
+                setMenuOpen(false);
+              }}
               title="Vérifier la justesse de votre voix en direct"
             >
               <Activity size={16} /> Justesse
@@ -875,6 +919,7 @@ export function DialogueStudio({
           </div>
         </div>
       </header>
+
       {ttsSupported && showTtsSettings && (
         <div className="pbo-wrapper">
           <section className="tts-settings-bar">
@@ -1014,15 +1059,20 @@ export function DialogueStudio({
         </div>
       )}
       {showPitch && (
-        <div className="pbo-wrapper">
+        <div
+          ref={pitchWrapRef}
+          className={`pbo-wrapper pitch-dock-wrap ${isPitchCompact ? 'is-sticky' : ''}`}
+        >
           <PitchMonitor
             hasMusic={hasMusic}
+            audioFile={audioFile}
             audioTime={audioTime}
             audioPlaying={audioPlaying}
             pitchGuides={pitchGuides}
             onAddPitchGuide={onAddPitchGuide}
-            onUpdatePitchGuide={onUpdatePitchGuide}
             onDeletePitchGuide={onDeletePitchGuide}
+            isCompact={isPitchCompact}
+            onToggleCompact={() => setIsPitchCompact((prev) => !prev)}
           />
         </div>
       )}
