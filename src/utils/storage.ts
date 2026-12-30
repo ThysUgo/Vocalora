@@ -18,11 +18,27 @@ export interface SavedRecording {
   audioFileName?: string;
   mimeType: string;
 }
+
 export interface SongBookmark {
   id: string;
   label: string;
   start: number;
   end?: number;
+}
+
+export interface GuideNote {
+  start: number;
+  end: number;
+  midi: number;
+}
+
+export interface PitchGuide {
+  id: string;
+  label: string;
+  sourceName: string;
+  offsetSec: number;
+  transposeSemitones: number;
+  notes: GuideNote[];
 }
 
 export interface SceneItem {
@@ -35,8 +51,9 @@ export interface SceneItem {
   hasAudio: boolean;
   audioFileName?: string;
   bookmarks?: SongBookmark[];
+  pitchGuides?: PitchGuide[];
   recordings?: SavedRecording[];
-    updatedAt: number;
+  updatedAt: number;
 }
 
 interface SavedLibrary {
@@ -138,6 +155,7 @@ export async function saveSceneAudio(
     await del(audioKey(sceneId));
   }
 }
+
 function recordingKey(recordingId: string): string {
   return `${RECORDING_KEY_PREFIX}${recordingId}`;
 }

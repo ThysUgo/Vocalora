@@ -8,6 +8,7 @@ import {
   saveLibrary,
   saveRecordingAudio,
   saveSceneAudio,
+  type PitchGuide,
   type SavedRecording,
   type SceneItem,
   type SongBookmark,
@@ -418,6 +419,31 @@ export function App() {
     }));
   };
 
+  const handleAddPitchGuide = (guide: PitchGuide) => {
+    updateActiveScene((scene) => ({
+      ...scene,
+      pitchGuides: [...(scene.pitchGuides ?? []), guide],
+    }));
+  };
+
+  const handleUpdatePitchGuide = (
+    guideId: string,
+    updates: Partial<Pick<PitchGuide, 'label' | 'offsetSec' | 'transposeSemitones'>>,
+  ) => {
+    updateActiveScene((scene) => ({
+      ...scene,
+      pitchGuides: (scene.pitchGuides ?? []).map((g) =>
+        g.id === guideId ? { ...g, ...updates } : g,
+      ),
+    }));
+  };
+
+  const handleDeletePitchGuide = (guideId: string) => {
+    updateActiveScene((scene) => ({
+      ...scene,
+      pitchGuides: (scene.pitchGuides ?? []).filter((g) => g.id !== guideId),
+    }));
+  };
   const handleAddRecording = async (
     recording: SavedRecording,
     blob: Blob,
@@ -518,6 +544,10 @@ export function App() {
           onAddBookmark={handleAddBookmark}
           onUpdateBookmark={handleUpdateBookmark}
           onDeleteBookmark={handleDeleteBookmark}
+          pitchGuides={activeScene.pitchGuides ?? []}
+          onAddPitchGuide={handleAddPitchGuide}
+          onUpdatePitchGuide={handleUpdatePitchGuide}
+          onDeletePitchGuide={handleDeletePitchGuide}
           youtubeUrl={activeScene.youtubeUrl}
           recordings={activeScene.recordings ?? []}
           onAddRecording={handleAddRecording}

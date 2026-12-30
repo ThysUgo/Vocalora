@@ -2066,5 +2066,140 @@ body {
   width: 100%;
   font-size: 0.82rem;
 }
+/* ===== Guides vocaux & Justesse Karaoké ===== */
+.guide-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+
+.guide-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.guide-chip-btn {
+  min-height: 36px;
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.guide-chip-btn.is-selected {
+  border-color: var(--primary);
+  background: rgba(59, 130, 246, 0.2);
+}
+
+.guide-note-count {
+  font-size: 0.78rem;
+}
+
+.guide-import-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.guide-label-input {
+  flex: 1 1 170px;
+  min-width: 140px;
+  min-height: 38px;
+  padding: 0.35rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.88rem;
+}
+
+.guide-range-select {
+  min-height: 38px;
+  font-size: 0.86rem;
+}
+
+.guide-upload-btn {
+  min-height: 38px;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.86rem;
+}
+
+.karaoke-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.karaoke-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+
+.guide-ctrl-label {
+  font-size: 0.8rem;
+}
+
+.guide-ctrl-val {
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  min-width: 46px;
+  text-align: center;
+}
+
+.guide-mini-btn {
+  min-height: 34px;
+  padding: 0.25rem 0.55rem;
+  font-size: 0.82rem;
+}
+
+.karaoke-score-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0.2rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 0.86rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.karaoke-score-pill.is-good {
+  border-color: #22c55e;
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.16);
+}
+
+.karaoke-score-pill.is-mid {
+  border-color: #f59e0b;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.karaoke-score-pill.is-low {
+  border-color: #f87171;
+  color: #fecaca;
+  background: rgba(239, 68, 68, 0.16);
+}
+
+.karaoke-svg {
+  height: 172px;
+}
 
 

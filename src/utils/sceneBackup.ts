@@ -5,6 +5,8 @@ import {
 } from '../types/script';
 import {
   createSceneId,
+  type GuideNote,
+  type PitchGuide,
   type SceneItem,
   type SongBookmark,
 } from './storage';
@@ -18,6 +20,7 @@ interface ExportedScene {
   userRoles: string[];
   youtubeUrl: string;
   bookmarks: SongBookmark[];
+  pitchGuides?: PitchGuide[];
 }
 
 interface SingoraBackupFile {
@@ -91,6 +94,60 @@ function sanitizeBookmark(raw: unknown): SongBookmark | null {
     : { id: createSceneId(), label, start: raw.start };
 }
 
+function sanitizeGuideNote(raw: unknown): GuideNote | null {
+  if (!isRecord(raw)) return null;
+  if (
+    typeof raw.start !== 'number' ||
+    typeof raw.end !== 'number' ||
+    typeof raw.midi !== 'number' ||
+    !Number.isFinite(raw.start) ||
+    !Number.isFinite(raw.end) ||
+    !Number.isFinite(raw.midi) ||
+    raw.start < 0 ||
+    raw.end <= raw.start
+  ) {
+    return null;
+  }
+  return {
+    start: Math.round(raw.start * 100) / 100,
+    end: Math.round(raw.end * 100) / 100,
+    midi: Math.round(raw.midi),
+  };
+}
+
+function sanitizePitchGuide(raw: unknown, index: number): PitchGuide | null {
+  if (!isRecord(raw) || !Array.isArray(raw.notes)) return null;
+  const notes = raw.notes
+    .map((n) => sanitizeGuideNote(n))
+    .filter((n): n is GuideNote => n !== null);
+  if (notes.length === 0) return null;
+
+  const label =
+    typeof raw.label === 'string' && raw.label.trim()
+      ? raw.label.trim()
+      : `Guide ${index + 1}`;
+  const sourceName =
+    typeof raw.sourceName === 'string' ? raw.sourceName : '';
+  const offsetSec =
+    typeof raw.offsetSec === 'number' && Number.isFinite(raw.offsetSec)
+      ? Math.round(raw.offsetSec * 100) / 100
+      : 0;
+  const transposeSemitones =
+    typeof raw.transposeSemitones === 'number' &&
+    Number.isFinite(raw.transposeSemitones)
+      ? Math.max(-12, Math.min(12, Math.round(raw.transposeSemitones)))
+      : 0;
+
+  return {
+    id: createSceneId(),
+    label,
+    sourceName,
+    offsetSec,
+    transposeSemitones,
+    notes,
+  };
+}
+
 function sanitizeScene(raw: unknown, index: number): SceneItem | null {
   if (!isRecord(raw)) return null;
 
@@ -117,6 +174,12 @@ function sanitizeScene(raw: unknown, index: number): SceneItem | null {
         .filter((b): b is SongBookmark => b !== null)
     : [];
 
+  const pitchGuides = Array.isArray(raw.pitchGuides)
+    ? raw.pitchGuides
+        .map((g, idx) => sanitizePitchGuide(g, idx))
+        .filter((g): g is PitchGuide => g !== null)
+    : [];
+
   return {
     id: createSceneId(),
     title,
@@ -126,6 +189,7 @@ function sanitizeScene(raw: unknown, index: number): SceneItem | null {
     youtubeUrl,
     hasAudio: false,
     bookmarks,
+    ...(pitchGuides.length > 0 ? { pitchGuides } : {}),
     recordings: [],
     updatedAt: Date.now(),
   };
@@ -160,6 +224,9 @@ export function exportScenesToJson(
       userRoles: scene.userRoles,
       youtubeUrl: scene.youtubeUrl,
       bookmarks: scene.bookmarks ?? [],
+      ...(scene.pitchGuides && scene.pitchGuides.length > 0
+        ? { pitchGuides: scene.pitchGuides }
+        : {}),
     })),
   };
 

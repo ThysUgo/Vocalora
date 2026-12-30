@@ -53,7 +53,7 @@ import {
   type ScriptLine,
   type SymbolId,
 } from '../types/script';
-import type { SavedRecording, SongBookmark } from '../utils/storage';
+import type { PitchGuide, SavedRecording, SongBookmark } from '../utils/storage';
 import { PboPlayer } from './PboPlayer';
 import { PitchMonitor } from './PitchMonitor';
 import { SelfRecorder } from './SelfRecorder';
@@ -73,6 +73,13 @@ interface DialogueStudioProps {
     updates: { label?: string; start: number; end?: number },
   ) => void;
   onDeleteBookmark: (id: string) => void;
+  pitchGuides: PitchGuide[];
+  onAddPitchGuide: (guide: PitchGuide) => void;
+  onUpdatePitchGuide: (
+    id: string,
+    updates: Partial<Pick<PitchGuide, 'label' | 'offsetSec' | 'transposeSemitones'>>,
+  ) => void;
+  onDeletePitchGuide: (id: string) => void;
   youtubeUrl: string;
   recordings: SavedRecording[];
   onAddRecording: (
@@ -145,6 +152,10 @@ export function DialogueStudio({
   onAddBookmark,
   onUpdateBookmark,
   onDeleteBookmark,
+  pitchGuides,
+  onAddPitchGuide,
+  onUpdatePitchGuide,
+  onDeletePitchGuide,
   youtubeUrl,
   recordings,
   onAddRecording,
@@ -1004,7 +1015,15 @@ export function DialogueStudio({
       )}
       {showPitch && (
         <div className="pbo-wrapper">
-          <PitchMonitor hasMusic={hasMusic} />
+          <PitchMonitor
+            hasMusic={hasMusic}
+            audioTime={audioTime}
+            audioPlaying={audioPlaying}
+            pitchGuides={pitchGuides}
+            onAddPitchGuide={onAddPitchGuide}
+            onUpdatePitchGuide={onUpdatePitchGuide}
+            onDeletePitchGuide={onDeletePitchGuide}
+          />
         </div>
       )}
 

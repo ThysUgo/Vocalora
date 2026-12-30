@@ -1,5 +1,56 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+/**
+ * Lightweight YIN pitch detector used locally by this hook.
+ * Keeping the implementation here avoids failing builds when the optional
+ * shared pitch-analysis utility is absent or is resolved with the wrong path.
+ */
+function detectPitchYIN(buffer: Float32Array, sampleRate: number): number | null {
+  const rms = Math.sqrt(buffer.reduce((sum, value) => sum + value * value, 0) / buffer.length);
+  if (rms < 0.01) return null;
+
+  const minLag = Math.floor(sampleRate / 1000);
+  const maxLag = Math.floor(sampleRate / 50);
+  const yinBuffer = new Float32Array(maxLag);
+
+  for (let lag = 1; lag < maxLag; lag += 1) {
+    let difference = 0;
+    for (let i = 0; i < buffer.length - maxLag; i += 1) {
+      const delta = buffer[i] - buffer[i + lag];
+      difference += delta * delta;
+    }
+    yinBuffer[lag] = difference;
+  }
+
+  let runningSum = 0;
+  for (let lag = 1; lag < maxLag; lag += 1) {
+    runningSum += yinBuffer[lag];
+    yinBuffer[lag] = runningSum === 0 ? 1 : yinBuffer[lag] * lag / runningSum;
+  }
+
+  let bestLag = -1;
+  for (let lag = minLag; lag < maxLag; lag += 1) {
+    if (yinBuffer[lag] < 0.15) {
+      bestLag = lag;
+      while (lag + 1 < maxLag && yinBuffer[lag + 1] < yinBuffer[lag]) {
+        lag += 1;
+      }
+      bestLag = lag;
+      break;
+    }
+  }
+
+  if (bestLag < 0) return null;
+
+  const left = yinBuffer[bestLag - 1] ?? yinBuffer[bestLag];
+  const center = yinBuffer[bestLag];
+  const right = yinBuffer[bestLag + 1] ?? yinBuffer[bestLag];
+  const denominator = left - 2 * center + right;
+  const correction = denominator === 0 ? 0 : (right - left) / (2 * denominator);
+
+  return sampleRate / (bestLag + Math.max(-1, Math.min(1, correction)));
+}
+
 export interface PitchReading {
   frequency: number;
   noteFr: string;
@@ -41,77 +92,10 @@ const NOTES_INTL = [
   'B',
 ];
 
-const MIN_FREQ = 75;
-const MAX_FREQ = 1100;
-const MIN_RMS = 0.015;
-const YIN_THRESHOLD = 0.15;
 const IN_TUNE_CENTS = 15;
 const UPDATE_INTERVAL_MS = 50;
 const HOLD_DURATION_MS = 350;
 const CURVE_SLOTS = 80;
-
-function detectPitchYIN(buffer: Float32Array, sampleRate: number): number | null {
-  let rmsSum = 0;
-  for (let i = 0; i < buffer.length; i++) {
-    rmsSum += buffer[i] * buffer[i];
-  }
-  const rms = Math.sqrt(rmsSum / buffer.length);
-  if (rms < MIN_RMS) return null;
-
-  const halfSize = Math.floor(buffer.length / 2);
-  const minTau = Math.max(2, Math.floor(sampleRate / MAX_FREQ));
-  const maxTau = Math.min(halfSize - 1, Math.floor(sampleRate / MIN_FREQ));
-  if (maxTau <= minTau) return null;
-
-  const diff = new Float32Array(maxTau + 1);
-  for (let tau = 1; tau <= maxTau; tau++) {
-    let sum = 0;
-    for (let j = 0; j < halfSize; j++) {
-      const delta = buffer[j] - buffer[j + tau];
-      sum += delta * delta;
-    }
-    diff[tau] = sum;
-  }
-
-  const cmnd = new Float32Array(maxTau + 1);
-  cmnd[0] = 1;
-  let runningSum = 0;
-  for (let tau = 1; tau <= maxTau; tau++) {
-    runningSum += diff[tau];
-    cmnd[tau] = runningSum > 0 ? (diff[tau] * tau) / runningSum : 1;
-  }
-
-  let tauEstimate = -1;
-  for (let tau = minTau; tau < maxTau; tau++) {
-    if (cmnd[tau] < YIN_THRESHOLD) {
-      while (tau + 1 <= maxTau && cmnd[tau + 1] < cmnd[tau]) {
-        tau += 1;
-      }
-      tauEstimate = tau;
-      break;
-    }
-  }
-
-  if (tauEstimate === -1) return null;
-
-  let betterTau = tauEstimate;
-  if (tauEstimate > minTau && tauEstimate < maxTau) {
-    const s0 = cmnd[tauEstimate - 1];
-    const s1 = cmnd[tauEstimate];
-    const s2 = cmnd[tauEstimate + 1];
-    const denom = 2 * (s0 - 2 * s1 + s2);
-    if (denom > 1e-12) {
-      const shift = Math.max(-0.5, Math.min(0.5, (s0 - s2) / denom));
-      betterTau = tauEstimate + shift;
-    }
-  }
-
-  const frequency = sampleRate / betterTau;
-  if (!Number.isFinite(frequency) || frequency < MIN_FREQ || frequency > MAX_FREQ) {
-    return null;
-  }
-  return frequency;
-}
 
 function frequencyToPitch(frequency: number): PitchReading {
   const midiFloat = 69 + 12 * Math.log2(frequency / 440);
@@ -223,7 +207,6 @@ export function usePitchDetector() {
           autoGainControl: false,
         },
       });
-      // Flux gardé tout de suite : stopListening() le coupe si la suite échoue.
       streamRef.current = stream;
 
       const AudioCtx =
