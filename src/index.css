@@ -2311,5 +2311,37 @@ body {
     line-height: 1.45;
   }
 }
+/* ===== Partition karaoké fixe (sans saut) ===== */
+.karaoke-board-box {
+  padding: 0.45rem 0.55rem;
+}
+
+.karaoke-svg {
+  display: block;
+  width: 100%;
+  height: 156px;
+}
+
+.pitch-compact-bar {
+  flex-wrap: nowrap;
+  min-height: 36px;
+}
+
+.pitch-compact-info {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.pitch-compact-actions {
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .pitch-panel.is-compact .karaoke-svg,
+  .pitch-panel.is-compact .pitch-curve-svg {
+    height: 120px;
+    max-height: 120px;
+  }
+}
 
 

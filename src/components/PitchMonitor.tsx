@@ -53,13 +53,76 @@ const NOTES_FR = [
   'Si',
 ];
 
+const NOTE_BAR_COLORS: { fill: string; activeFill: string; stroke: string }[] = [
+  {
+    fill: 'rgba(56, 189, 248, 0.44)',
+    activeFill: 'rgba(56, 189, 248, 0.88)',
+    stroke: '#38bdf8',
+  }, // Do - Cyan
+  {
+    fill: 'rgba(45, 212, 191, 0.44)',
+    activeFill: 'rgba(45, 212, 191, 0.88)',
+    stroke: '#2dd4bf',
+  }, // Do# - Turquoise
+  {
+    fill: 'rgba(96, 165, 250, 0.44)',
+    activeFill: 'rgba(96, 165, 250, 0.88)',
+    stroke: '#60a5fa',
+  }, // Ré - Bleu
+  {
+    fill: 'rgba(129, 140, 248, 0.44)',
+    activeFill: 'rgba(129, 140, 248, 0.88)',
+    stroke: '#818cf8',
+  }, // Ré# - Indigo
+  {
+    fill: 'rgba(167, 139, 250, 0.44)',
+    activeFill: 'rgba(167, 139, 250, 0.88)',
+    stroke: '#a78bfa',
+  }, // Mi - Violet
+  {
+    fill: 'rgba(192, 132, 252, 0.44)',
+    activeFill: 'rgba(192, 132, 252, 0.88)',
+    stroke: '#c084fc',
+  }, // Fa - Pourpre
+  {
+    fill: 'rgba(232, 121, 249, 0.44)',
+    activeFill: 'rgba(232, 121, 249, 0.88)',
+    stroke: '#e879f9',
+  }, // Fa# - Fuchsia
+  {
+    fill: 'rgba(244, 114, 182, 0.44)',
+    activeFill: 'rgba(244, 114, 182, 0.88)',
+    stroke: '#f472b6',
+  }, // Sol - Rose
+  {
+    fill: 'rgba(251, 113, 133, 0.44)',
+    activeFill: 'rgba(251, 113, 133, 0.88)',
+    stroke: '#fb7185',
+  }, // Sol# - Corail
+  {
+    fill: 'rgba(251, 146, 60, 0.44)',
+    activeFill: 'rgba(251, 146, 60, 0.88)',
+    stroke: '#fb923c',
+  }, // La - Orange
+  {
+    fill: 'rgba(250, 204, 21, 0.44)',
+    activeFill: 'rgba(250, 204, 21, 0.88)',
+    stroke: '#facc15',
+  }, // La# - Or
+  {
+    fill: 'rgba(52, 211, 153, 0.44)',
+    activeFill: 'rgba(52, 211, 153, 0.88)',
+    stroke: '#34d399',
+  }, // Si - Menthe
+];
+
 const MAJOR_INTERVALS = new Set([0, 2, 4, 5, 7, 9, 11]);
 const MINOR_INTERVALS = new Set([0, 2, 3, 5, 7, 8, 10]);
 
 const CURVE_SLOTS = 80;
 const SVG_W = 420;
 const SVG_H = 148;
-const KARAOKE_H = 152;
+const KARAOKE_H = 156;
 const PAD_LEFT = 40;
 const PAD_RIGHT = 10;
 const PAD_TOP = 12;
@@ -88,10 +151,15 @@ function midiToLabelFr(midi: number): string {
   return `${NOTES_FR[noteIndex]}${octave}`;
 }
 
+function getNoteBarColor(midi: number) {
+  const noteIndex = ((Math.round(midi) % 12) + 12) % 12;
+  return NOTE_BAR_COLORS[noteIndex];
+}
+
 function verdictColor(verdict: 'in-tune' | 'close' | 'off'): string {
   if (verdict === 'in-tune') return '#22c55e';
   if (verdict === 'close') return '#f59e0b';
-  return '#f87171';
+  return '#ef4444';
 }
 
 export function PitchMonitor({
@@ -140,6 +208,23 @@ export function PitchMonitor({
     selectedGuideId !== null
       ? (pitchGuides.find((g) => g.id === selectedGuideId) ?? null)
       : null;
+
+  // Plage verticale 100 % fixe pour tout le morceau (évite tout zoom/saut pendant la lecture)
+  const guideBounds = useMemo(() => {
+    if (!activeGuide || activeGuide.notes.length === 0) {
+      return { minMidi: 55, maxMidi: 71 };
+    }
+    const sorted = activeGuide.notes.map((n) => n.midi).sort((a, b) => a - b);
+    const trim = sorted.length >= 25 ? Math.floor(sorted.length * 0.02) : 0;
+    const low = sorted[trim];
+    const high = sorted[sorted.length - 1 - trim];
+    const center = (low + high) / 2;
+    const halfSpan = Math.max(6, (high - low) / 2 + 2);
+    return {
+      minMidi: Math.floor(center - halfSpan),
+      maxMidi: Math.ceil(center + halfSpan),
+    };
+  }, [activeGuide]);
 
   const resetKaraokeSession = () => {
     setTrail([]);
@@ -372,64 +457,53 @@ export function PitchMonitor({
     const winStart = audioTime - WINDOW_PAST_SEC;
     const winEnd = audioTime + WINDOW_FUTURE_SEC;
 
-    const visibleNotes = activeGuide.notes.filter(
-      (n) => n.end >= winStart && n.start <= winEnd,
-    );
-
-    const rangeSource =
-      visibleNotes.length > 0 ? visibleNotes : activeGuide.notes.slice(0, 24);
-
-    let rawMin = 57;
-    let rawMax = 69;
-    if (rangeSource.length > 0) {
-      rawMin = rangeSource[0].midi;
-      rawMax = rawMin;
-      for (const n of rangeSource) {
-        if (n.midi < rawMin) rawMin = n.midi;
-        if (n.midi > rawMax) rawMax = n.midi;
-      }
-    }
-
-    const center = (rawMin + rawMax) / 2;
-    const halfSpan = Math.max(5, (rawMax - rawMin) / 2 + 2);
-    const minMidi = Math.floor(center - halfSpan);
-    const maxMidi = Math.ceil(center + halfSpan);
+    const { minMidi, maxMidi } = guideBounds;
     const span = Math.max(1, maxMidi - minMidi);
-    const labelStep = span > 14 ? 2 : 1;
+    const labelStep = span > 18 ? 3 : span > 12 ? 2 : 1;
 
     const xForTime = (t: number) =>
       PAD_LEFT + ((t - winStart) / totalWindow) * plotW;
     const yForMidi = (midi: number) =>
       PAD_TOP + ((maxMidi - midi) / span) * plotH;
     const nowX = xForTime(audioTime);
-    const barHeight = Math.max(8, Math.min(16, (plotH / span) * 0.72));
+    const barHeight = Math.max(9, Math.min(14, (plotH / span) * 0.78));
 
     const gridLines: {
       midi: number;
       y: number;
       label: string;
+      isOctaveC: boolean;
       showLabel: boolean;
     }[] = [];
     for (let midi = minMidi; midi <= maxMidi; midi++) {
+      const isOctaveC = ((midi % 12) + 12) % 12 === 0;
       gridLines.push({
         midi,
         y: yForMidi(midi),
         label: midiToLabelFr(midi),
+        isOctaveC,
         showLabel: (midi - minMidi) % labelStep === 0,
       });
     }
 
+    const visibleNotes = activeGuide.notes.filter(
+      (n) => n.end >= winStart && n.start <= winEnd,
+    );
+
     const bars = visibleNotes.map((note, idx) => {
       const x1 = Math.max(PAD_LEFT, xForTime(note.start));
       const x2 = Math.min(SVG_W - PAD_RIGHT, xForTime(note.end));
+      const clampedMidi = Math.max(minMidi, Math.min(maxMidi, note.midi));
       const isCurrent = audioTime >= note.start && audioTime <= note.end;
+      const palette = getNoteBarColor(note.midi);
       return {
         key: `${note.start}-${idx}`,
         x: x1,
-        width: Math.max(3, x2 - x1),
-        y: yForMidi(note.midi) - barHeight / 2,
+        width: Math.max(4, x2 - x1),
+        y: yForMidi(clampedMidi) - barHeight / 2,
         height: barHeight,
-        label: midiToLabelFr(note.midi),
+        fill: isCurrent ? palette.activeFill : palette.fill,
+        stroke: isCurrent ? '#ffffff' : palette.stroke,
         isCurrent,
       };
     });
@@ -477,7 +551,7 @@ export function PitchMonitor({
     }
 
     return { gridLines, bars, nowX, trailSegments, liveDot };
-  }, [activeGuide, audioTime, trail]);
+  }, [activeGuide, guideBounds, audioTime, trail]);
 
   const scaleLabel =
     scaleRoot !== null
@@ -499,25 +573,11 @@ export function PitchMonitor({
   const renderKaraokeBoard = () => {
     if (!karaokeChart) return null;
     return (
-      <div className="pitch-curve-box">
-        {!isCompact && (
-          <div className="pitch-curve-header">
-            <span className="muted">
-              {activeTargetMidi !== null
-                ? `Note cible : ${midiToLabelFr(activeTargetMidi)}`
-                : hasMusic && !audioPlaying
-                  ? 'Lancez la musique pour faire défiler les notes cibles'
-                  : 'Silence / passage instrumental'}
-            </span>
-            <span className="muted">
-              {isListening ? 'Micro actif' : 'Activez le micro pour noter'}
-            </span>
-          </div>
-        )}
-
+      <div className="pitch-curve-box karaoke-board-box">
         <svg
           className="pitch-curve-svg karaoke-svg"
           viewBox={`0 0 ${SVG_W} ${KARAOKE_H}`}
+          preserveAspectRatio="none"
           role="img"
           aria-label="Guide karaoké et courbe de votre voix"
         >
@@ -528,15 +588,23 @@ export function PitchMonitor({
                 y1={line.y}
                 x2={SVG_W - PAD_RIGHT}
                 y2={line.y}
-                stroke="rgba(148, 163, 184, 0.16)"
-                strokeWidth={1}
+                stroke={
+                  line.isOctaveC
+                    ? 'rgba(148, 163, 184, 0.34)'
+                    : 'rgba(148, 163, 184, 0.14)'
+                }
+                strokeWidth={line.isOctaveC ? 1.2 : 1}
               />
               {line.showLabel && (
                 <text
                   x={PAD_LEFT - 6}
                   y={line.y + 3}
                   textAnchor="end"
-                  fill="rgba(148, 163, 184, 0.85)"
+                  fill={
+                    line.isOctaveC
+                      ? 'rgba(226, 232, 240, 0.92)'
+                      : 'rgba(148, 163, 184, 0.8)'
+                  }
                   fontSize="10"
                 >
                   {line.label}
@@ -546,33 +614,17 @@ export function PitchMonitor({
           ))}
 
           {karaokeChart.bars.map((bar) => (
-            <g key={bar.key}>
-              <rect
-                x={bar.x}
-                y={bar.y}
-                width={bar.width}
-                height={bar.height}
-                rx={4}
-                fill={
-                  bar.isCurrent
-                    ? 'rgba(59, 130, 246, 0.55)'
-                    : 'rgba(99, 102, 241, 0.28)'
-                }
-                stroke={bar.isCurrent ? '#93c5fd' : '#818cf8'}
-                strokeWidth={bar.isCurrent ? 1.6 : 1}
-              />
-              {bar.width >= 26 && (
-                <text
-                  x={bar.x + 5}
-                  y={bar.y + bar.height / 2 + 3}
-                  fill="#e2e8f0"
-                  fontSize="9"
-                  fontWeight="600"
-                >
-                  {bar.label}
-                </text>
-              )}
-            </g>
+            <rect
+              key={bar.key}
+              x={bar.x}
+              y={bar.y}
+              width={bar.width}
+              height={bar.height}
+              rx={4}
+              fill={bar.fill}
+              stroke={bar.stroke}
+              strokeWidth={bar.isCurrent ? 1.8 : 1.1}
+            />
           ))}
 
           <line
@@ -580,30 +632,42 @@ export function PitchMonitor({
             y1={PAD_TOP}
             x2={karaokeChart.nowX}
             y2={KARAOKE_H - PAD_BOTTOM}
-            stroke="rgba(248, 250, 252, 0.75)"
-            strokeWidth={1.5}
+            stroke="rgba(248, 250, 252, 0.82)"
+            strokeWidth={1.6}
             strokeDasharray="4 3"
           />
 
           {karaokeChart.trailSegments.map((seg) => (
-            <line
-              key={seg.key}
-              x1={seg.x1}
-              y1={seg.y1}
-              x2={seg.x2}
-              y2={seg.y2}
-              stroke={seg.color}
-              strokeWidth={3}
-              strokeLinecap="round"
-            />
+            <g key={seg.key}>
+              <line
+                x1={seg.x1}
+                y1={seg.y1}
+                x2={seg.x2}
+                y2={seg.y2}
+                stroke="rgba(15, 23, 42, 0.85)"
+                strokeWidth={5.2}
+                strokeLinecap="round"
+              />
+              <line
+                x1={seg.x1}
+                y1={seg.y1}
+                x2={seg.x2}
+                y2={seg.y2}
+                stroke={seg.color}
+                strokeWidth={3.2}
+                strokeLinecap="round"
+              />
+            </g>
           ))}
 
           {karaokeChart.liveDot && (
             <circle
               cx={karaokeChart.liveDot.x}
               cy={karaokeChart.liveDot.y}
-              r={4.5}
+              r={4.8}
               fill={karaokeChart.liveDot.color}
+              stroke="#0f172a"
+              strokeWidth={1.6}
             />
           )}
         </svg>
@@ -691,16 +755,6 @@ export function PitchMonitor({
             <strong className="pitch-compact-title">
               {activeGuide ? activeGuide.label : 'Accordeur'}
             </strong>
-            {activeTargetMidi !== null ? (
-              <span className="pitch-compact-note">
-                Cible : {midiToLabelFr(activeTargetMidi)}
-              </span>
-            ) : pitch ? (
-              <span className="pitch-compact-note">
-                {pitch.noteFr}
-                {pitch.octave}
-              </span>
-            ) : null}
             {activeGuide && (
               <span className={`karaoke-score-pill is-compact ${scoreClass}`}>
                 {scorePercent !== null ? `${scorePercent} %` : '—'}
