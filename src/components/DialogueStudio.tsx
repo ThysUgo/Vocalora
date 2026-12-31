@@ -365,6 +365,31 @@ export function DialogueStudio({
       }
     }
   }
+  let activeSweepProgress: number | null = null;
+  if (
+    hasMusic &&
+    !syncMode &&
+    !singerMode &&
+    !annotateMode &&
+    currentLine?.startTime !== undefined
+  ) {
+    let nextSyncTime: number | null = null;
+    for (let i = safeIndex + 1; i < visibleLines.length; i++) {
+      const t = visibleLines[i].startTime;
+      if (t !== undefined && t > currentLine.startTime) {
+        nextSyncTime = t;
+        break;
+      }
+    }
+    const duration =
+      nextSyncTime !== null
+        ? Math.max(0.5, nextSyncTime - currentLine.startTime)
+        : 4;
+    activeSweepProgress = Math.max(
+      0,
+      Math.min(1, (audioTime - currentLine.startTime) / duration),
+    );
+  }
   const currentVoiceURI = currentLine
     ? charVoices[currentLine.character]
     : undefined;
@@ -630,18 +655,150 @@ export function DialogueStudio({
     return () => observer.disconnect();
   }, [showPitch, isPitchCompact]);
 
-  useEffect(() => {
-    const current = visibleLines[safeIndex];
-    if (!current) return;
-    document
-      .getElementById(`line-${current.id}`)
-      ?.scrollIntoView({
-        behavior: 'smooth',
-        block: showPitch && isPitchCompact ? 'start' : 'center',
-      });
-  }, [safeIndex, visibleLines, showPitch, isPitchCompact]);
-
   const currentLineId = currentLine?.id;
+  const isAutoFollowPlaying =
+    audioPlaying && hasMusic && karaokeFollow && !syncMode;
+
+  const currentLineIdRef = useRef<number | undefined>(currentLineId);
+  const toolbarHeightRef = useRef(toolbarHeight);
+  const pitchHeightRef = useRef(pitchHeight);
+  const isPitchCompactActiveRef = useRef(showPitch && isPitchCompact);
+  const isTouchingRef = useRef(false);
+  const isMouseDownRef = useRef(false);
+  const lastUserActivityRef = useRef(0);
+  const lastAutoScrollAtRef = useRef(0);
+  const lastAutoScrolledLineIdRef = useRef<number | undefined>(undefined);
+  const ignoreScrollUntilRef = useRef(0);
+  const prevManualLineIdRef = useRef<number | undefined>(currentLineId);
+
+  useEffect(() => {
+    currentLineIdRef.current = currentLineId;
+    toolbarHeightRef.current = toolbarHeight;
+    pitchHeightRef.current = pitchHeight;
+    isPitchCompactActiveRef.current = showPitch && isPitchCompact;
+  }, [currentLineId, toolbarHeight, pitchHeight, showPitch, isPitchCompact]);
+
+  const scrollToLineId = useCallback((lineId: number, force: boolean) => {
+    const el = document.getElementById(`line-${lineId}`);
+    if (!el) return;
+
+    const topOffset =
+      toolbarHeightRef.current +
+      (isPitchCompactActiveRef.current ? pitchHeightRef.current : 0) +
+      10;
+    const rect = el.getBoundingClientRect();
+
+    if (!force) {
+      // Ne bouge PAS l'écran si la bulle active est déjà bien visible avec de la place en dessous
+      const bottomSafeMargin = Math.min(
+        200,
+        Math.round(window.innerHeight * 0.28),
+      );
+      const safeBottom = window.innerHeight - bottomSafeMargin;
+      const fitsInSafeZone = rect.top >= topOffset && rect.bottom <= safeBottom;
+      const tallBubbleAlreadyAligned =
+        rect.height > safeBottom - topOffset &&
+        Math.abs(rect.top - topOffset) <= 24;
+      if (fitsInSafeZone || tallBubbleAlreadyAligned) return;
+    }
+
+    const now = Date.now();
+    ignoreScrollUntilRef.current = now + 950;
+    lastAutoScrollAtRef.current = now;
+
+    if (force && !isPitchCompactActiveRef.current) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
+    const targetTop = Math.max(0, window.scrollY + rect.top - topOffset - 6);
+    window.scrollTo({ top: targetTop, behavior: 'smooth' });
+  }, []);
+
+  // Détecte tout toucher, maintien ou défilement manuel sur l'écran
+  useEffect(() => {
+    const markActivity = () => {
+      lastUserActivityRef.current = Date.now();
+    };
+    const onTouchStart = () => {
+      isTouchingRef.current = true;
+      markActivity();
+    };
+    const onTouchMove = () => {
+      isTouchingRef.current = true;
+      markActivity();
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      isTouchingRef.current = e.touches.length > 0;
+      markActivity();
+    };
+    const onMouseDown = () => {
+      isMouseDownRef.current = true;
+      markActivity();
+    };
+    const onMouseUp = () => {
+      isMouseDownRef.current = false;
+      markActivity();
+    };
+    const onWheel = () => {
+      markActivity();
+    };
+    const onScroll = () => {
+      if (Date.now() <= ignoreScrollUntilRef.current) return;
+      markActivity();
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    window.addEventListener('mousedown', onMouseDown, { passive: true });
+    window.addEventListener('mouseup', onMouseUp, { passive: true });
+    window.addEventListener('wheel', onWheel, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
+
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('scroll', onScroll);
+    };
+  }, []);
+
+  // Hors lecture auto : recentre uniquement quand on change volontairement de ligne (jamais au Pause/Justesse)
+  useEffect(() => {
+    if (currentLineId === prevManualLineIdRef.current) return;
+    prevManualLineIdRef.current = currentLineId;
+    if (isAutoFollowPlaying || currentLineId === undefined) return;
+    scrollToLineId(currentLineId, true);
+  }, [currentLineId, isAutoFollowPlaying, scrollToLineId]);
+
+  // Pendant la musique : ne scrolle que si une nouvelle ligne sort de la zone visible, après 4 s sans toucher
+  useEffect(() => {
+    if (!isAutoFollowPlaying) return;
+    const USER_IDLE_MS = 4000;
+    const MIN_SCROLL_GAP_MS = 2500;
+
+    const timer = window.setInterval(() => {
+      const targetId = currentLineIdRef.current;
+      if (targetId === undefined) return;
+      if (lastAutoScrolledLineIdRef.current === targetId) return;
+      if (isTouchingRef.current || isMouseDownRef.current) return;
+
+      const now = Date.now();
+      if (now - lastUserActivityRef.current < USER_IDLE_MS) return;
+      if (now - lastAutoScrollAtRef.current < MIN_SCROLL_GAP_MS) return;
+
+      lastAutoScrolledLineIdRef.current = targetId;
+      scrollToLineId(targetId, false);
+    }, 350);
+
+    return () => window.clearInterval(timer);
+  }, [isAutoFollowPlaying, scrollToLineId]);
   const currentLineText = currentLine?.text;
   const currentLineCharacter = currentLine?.character;
 
@@ -1078,7 +1235,7 @@ export function DialogueStudio({
       )}
 
       <main
-        className="script-flow"
+        className={`script-flow ${!singerMode && !annotateMode ? 'is-focus-mode' : ''}`}
         style={{ '--script-scale': fontScale } as CSSProperties}
       >
         {visibleLines.length === 0 ? (
@@ -1091,6 +1248,8 @@ export function DialogueStudio({
           visibleLines.map((line, index) => {
             const isUser = isMineLine(line, userRoles);
             const isActive = index === safeIndex;
+            const isPast = index < safeIndex;
+            const isNext = index === safeIndex + 1;
             const isUpcoming = upcomingCue?.lineId === line.id;
             const upcomingSeconds =
               isUpcoming && upcomingCue
@@ -1111,6 +1270,8 @@ export function DialogueStudio({
                 className={`line-card has-singer-color ${
                   isUser ? 'is-user' : 'is-partner'
                 } ${isActive ? 'is-active' : ''} ${
+                  isPast ? 'is-past' : ''
+                } ${isNext ? 'is-next' : ''} ${
                   isUpcoming ? 'is-upcoming' : ''
                 } ${singerMode ? 'is-paintable' : ''} ${
                   isRangeStart ? 'is-range-start' : ''
@@ -1124,6 +1285,18 @@ export function DialogueStudio({
                   }
                 }}
               >
+                {isActive && activeSweepProgress !== null && (
+                  <div className="active-sweep-bg" aria-hidden="true">
+                    <div
+                      className="active-sweep-fill"
+                      style={{ width: `${activeSweepProgress * 100}%` }}
+                    />
+                    <div
+                      className="active-sweep-bar"
+                      style={{ width: `${activeSweepProgress * 100}%` }}
+                    />
+                  </div>
+                )}
                 {isUpcoming && upcomingCue && (
                   <div className="upcoming-progress-track" aria-hidden="true">
                     <div
@@ -1154,6 +1327,9 @@ export function DialogueStudio({
                       );
                     })}
                     {isUser && <span className="vous-pill">VOUS</span>}
+                    {isActive && !singerMode && !annotateMode && (
+                      <span className="active-now-pill">▶ En cours</span>
+                    )}
                     {isRangeStart && (
                       <span className="range-start-pill">Début</span>
                     )}

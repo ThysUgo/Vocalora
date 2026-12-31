@@ -2344,4 +2344,111 @@ body {
   }
 }
 
+/* ===== Effet Projecteur + Balayage progressif de la bulle en cours ===== */
+.script-flow.is-focus-mode .line-card {
+  transition:
+    opacity 0.25s ease,
+    transform 0.25s ease,
+    box-shadow 0.25s ease;
+}
+
+/* Bulles déjà chantées : s'effacent derrière vous */
+.script-flow.is-focus-mode .line-card.is-past {
+  opacity: 0.34;
+}
+
+/* Bulles plus loin dans le futur */
+.script-flow.is-focus-mode
+  .line-card:not(.is-active):not(.is-past):not(.is-next) {
+  opacity: 0.48;
+}
+
+/* Bulle suivante : bien lisible mais calme, sans rien qui vole l'attention */
+.script-flow.is-focus-mode .line-card.is-next,
+.script-flow.is-focus-mode .line-card.is-upcoming:not(.is-active) {
+  opacity: 0.72;
+  box-shadow: none;
+}
+
+/* Bulle en cours : projecteur (bande lumineuse 8 px + fond éclairci + bordure blanche) */
+.script-flow.is-focus-mode .line-card.is-active {
+  opacity: 1;
+  position: relative;
+  z-index: 2;
+  padding-left: calc(1rem + 6px);
+  box-shadow:
+    inset 8px 0 0 0 #60a5fa,
+    inset 0 0 0 999px rgba(255, 255, 255, 0.08),
+    0 0 0 2px rgba(248, 250, 252, 0.92),
+    0 14px 28px rgba(0, 0, 0, 0.48);
+}
+
+.script-flow.is-focus-mode .line-card.is-active > :not(.active-sweep-bg) {
+  position: relative;
+  z-index: 1;
+}
+
+.script-flow.is-focus-mode .line-card.is-active .line-text {
+  color: #ffffff;
+  font-weight: 600;
+  font-size: calc(1.26rem * var(--script-scale, 1));
+  line-height: 1.48;
+}
+
+/* Voile + ligne de balayage progressif de gauche à droite */
+.active-sweep-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.active-sweep-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(96, 165, 250, 0.24) 0%,
+    rgba(56, 189, 248, 0.34) 100%
+  );
+  transition: width 0.14s linear;
+}
+
+.active-sweep-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 4px;
+  background: linear-gradient(90deg, #60a5fa 0%, #38bdf8 100%);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.75);
+  transition: width 0.14s linear;
+}
+
+/* Supprime la barre animée sur la bulle suivante et rend le compte à rebours discret */
+.script-flow.is-focus-mode .line-card.is-upcoming .upcoming-progress-track {
+  display: none;
+}
+
+.script-flow.is-focus-mode .upcoming-badge {
+  background: transparent;
+  color: rgba(203, 213, 225, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  font-size: 0.7rem;
+  font-weight: 500;
+  animation: none;
+}
+
+@media (max-width: 640px) {
+  .script-flow.is-focus-mode .line-card.is-active {
+    padding-left: 1.2rem;
+  }
+
+  .script-flow.is-focus-mode .line-card.is-active .line-text {
+    font-size: calc(1.2rem * var(--script-scale, 1));
+  }
+}
 
