@@ -668,6 +668,7 @@ export function DialogueStudio({
   const lastUserActivityRef = useRef(0);
   const lastAutoScrollAtRef = useRef(0);
   const lastAutoScrolledLineIdRef = useRef<number | undefined>(undefined);
+  const userScrolledAwayRef = useRef(false);
   const ignoreScrollUntilRef = useRef(0);
   const prevManualLineIdRef = useRef<number | undefined>(currentLineId);
 
@@ -682,37 +683,39 @@ export function DialogueStudio({
     const el = document.getElementById(`line-${lineId}`);
     if (!el) return;
 
-    const topOffset =
-      toolbarHeightRef.current +
-      (isPitchCompactActiveRef.current ? pitchHeightRef.current : 0) +
-      10;
+    const stickyPitch = isPitchCompactActiveRef.current;
+    const topBound =
+      toolbarHeightRef.current + (stickyPitch ? pitchHeightRef.current : 0) + 8;
+    const bottomBound = window.innerHeight - 82;
+    const availH = Math.max(120, bottomBound - topBound);
     const rect = el.getBoundingClientRect();
 
-    if (!force) {
-      // Ne bouge PAS l'écran si la bulle active est déjà bien visible avec de la place en dessous
-      const bottomSafeMargin = Math.min(
-        200,
-        Math.round(window.innerHeight * 0.28),
-      );
-      const safeBottom = window.innerHeight - bottomSafeMargin;
-      const fitsInSafeZone = rect.top >= topOffset && rect.bottom <= safeBottom;
-      const tallBubbleAlreadyAligned =
-        rect.height > safeBottom - topOffset &&
-        Math.abs(rect.top - topOffset) <= 24;
-      if (fitsInSafeZone || tallBubbleAlreadyAligned) return;
-    }
+    // Lecture libre : centre la bulle active au milieu de l'écran visible.
+    // Avec guide vocal réduit : place la bulle juste sous le guide (guide + actuel + suivant visibles).
+    const desiredTopInViewport = stickyPitch
+      ? topBound + Math.min(18, Math.max(6, Math.round(availH * 0.04)))
+      : topBound + Math.max(12, Math.round((availH - rect.height) / 2));
 
-    const now = Date.now();
-    ignoreScrollUntilRef.current = now + 950;
-    lastAutoScrollAtRef.current = now;
+    const delta = rect.top - desiredTopInViewport;
+    const maxScrollY = Math.max(
+      0,
+      document.documentElement.scrollHeight - window.innerHeight,
+    );
+    const targetScrollY = Math.max(
+      0,
+      Math.min(maxScrollY, window.scrollY + delta),
+    );
 
-    if (force && !isPitchCompactActiveRef.current) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!force && Math.abs(targetScrollY - window.scrollY) <= 24) {
+      userScrolledAwayRef.current = false;
       return;
     }
 
-    const targetTop = Math.max(0, window.scrollY + rect.top - topOffset - 6);
-    window.scrollTo({ top: targetTop, behavior: 'smooth' });
+    const now = Date.now();
+    ignoreScrollUntilRef.current = now + 750;
+    lastAutoScrollAtRef.current = now;
+    userScrolledAwayRef.current = false;
+    window.scrollTo({ top: targetScrollY, behavior: 'smooth' });
   }, []);
 
   // Détecte tout toucher, maintien ou défilement manuel sur l'écran
@@ -741,10 +744,12 @@ export function DialogueStudio({
       markActivity();
     };
     const onWheel = () => {
+      userScrolledAwayRef.current = true;
       markActivity();
     };
     const onScroll = () => {
       if (Date.now() <= ignoreScrollUntilRef.current) return;
+      userScrolledAwayRef.current = true;
       markActivity();
     };
 
@@ -769,7 +774,7 @@ export function DialogueStudio({
     };
   }, []);
 
-  // Hors lecture auto : recentre uniquement quand on change volontairement de ligne (jamais au Pause/Justesse)
+  // Hors lecture auto : recentre uniquement quand on change volontairement de ligne
   useEffect(() => {
     if (currentLineId === prevManualLineIdRef.current) return;
     prevManualLineIdRef.current = currentLineId;
@@ -777,17 +782,22 @@ export function DialogueStudio({
     scrollToLineId(currentLineId, true);
   }, [currentLineId, isAutoFollowPlaying, scrollToLineId]);
 
-  // Pendant la musique : ne scrolle que si une nouvelle ligne sort de la zone visible, après 4 s sans toucher
+  // Pendant la musique : suit la bulle active et revient 1,5 s après avoir relâché l'écran
   useEffect(() => {
     if (!isAutoFollowPlaying) return;
-    const USER_IDLE_MS = 4000;
-    const MIN_SCROLL_GAP_MS = 2500;
+    lastAutoScrolledLineIdRef.current = undefined;
+    const USER_IDLE_MS = 1500;
+    const MIN_SCROLL_GAP_MS = 900;
 
     const timer = window.setInterval(() => {
       const targetId = currentLineIdRef.current;
       if (targetId === undefined) return;
-      if (lastAutoScrolledLineIdRef.current === targetId) return;
       if (isTouchingRef.current || isMouseDownRef.current) return;
+
+      const needsUpdate =
+        lastAutoScrolledLineIdRef.current !== targetId ||
+        userScrolledAwayRef.current;
+      if (!needsUpdate) return;
 
       const now = Date.now();
       if (now - lastUserActivityRef.current < USER_IDLE_MS) return;
@@ -795,7 +805,7 @@ export function DialogueStudio({
 
       lastAutoScrolledLineIdRef.current = targetId;
       scrollToLineId(targetId, false);
-    }, 350);
+    }, 250);
 
     return () => window.clearInterval(timer);
   }, [isAutoFollowPlaying, scrollToLineId]);
@@ -1326,20 +1336,17 @@ export function DialogueStudio({
                         </Fragment>
                       );
                     })}
-                    {isUser && <span className="vous-pill">VOUS</span>}
-                    {isActive && !singerMode && !annotateMode && (
-                      <span className="active-now-pill">▶ En cours</span>
-                    )}
                     {isRangeStart && (
                       <span className="range-start-pill">Début</span>
                     )}
                   </span>
-                  {isUpcoming && upcomingSeconds !== null && (
-                    <span className="upcoming-badge">
-                      Dans {upcomingSeconds} s
-                    </span>
-                  )}
+
                   <div className="line-actions">
+                    {isUpcoming && upcomingSeconds !== null && (
+                      <span className="upcoming-badge">
+                        {upcomingSeconds}s
+                      </span>
+                    )}
                     <button
                       type="button"
                       className={`mine-btn ${isUser ? 'is-on' : ''}`}
@@ -1354,7 +1361,7 @@ export function DialogueStudio({
                           : 'Marquer cette réplique comme la vôtre'
                       }
                     >
-                      <User size={16} /> Moi
+                      <User size={14} /> Moi
                     </button>
                     {hasMusic && syncMode && (
                       <button
@@ -1366,7 +1373,7 @@ export function DialogueStudio({
                         }}
                         title="Synchroniser cette ligne au moment actuel de la musique"
                       >
-                        <Clock size={16} />
+                        <Clock size={14} />
                         {line.startTime !== undefined ? 'Recaler' : 'Marquer'}
                       </button>
                     )}
@@ -1382,7 +1389,7 @@ export function DialogueStudio({
                           }}
                           title="Aller à ce moment dans la musique"
                         >
-                          <Clock size={16} /> {formatTimestamp(line.startTime)}
+                          <Clock size={14} /> {formatTimestamp(line.startTime)}
                         </button>
                         {syncMode && (
                           <button
@@ -1394,7 +1401,7 @@ export function DialogueStudio({
                             }}
                             title="Retirer le temps de cette ligne"
                           >
-                            <X size={16} />
+                            <X size={14} />
                           </button>
                         )}
                       </span>
@@ -1409,21 +1416,22 @@ export function DialogueStudio({
                         }}
                         title="Écouter cette réplique"
                       >
-                        <Volume2 size={16} />
+                        <Volume2 size={15} />
                       </button>
                     )}
-
-                    <button
-                      type="button"
-                      className={`flag-btn ${line.isDifficult ? 'flagged' : ''}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleDifficult(line.id);
-                      }}
-                      title="Marquer comme passage difficile"
-                    >
-                      <Flag size={16} />
-                    </button>
+                    {(line.isDifficult || difficultOnly || annotateMode) && (
+                      <button
+                        type="button"
+                        className={`flag-btn ${line.isDifficult ? 'flagged' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleDifficult(line.id);
+                        }}
+                        title="Marquer comme passage difficile"
+                      >
+                        <Flag size={15} />
+                      </button>
+                    )}
                   </div>
                 </div>
 
